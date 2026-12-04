@@ -121,7 +121,10 @@ module.exports = function registerParties(router, ctx) {
     if (!loa) return res.status(503).json({ error: 'Database not configured.' });
     const date = req.query.date || todayInGuildTz(req.guild);
     try {
-      const unavailable = await loa.unavailableOn(req.guild, { date, eventScheduleId: req.query.event || null });
+      // ?signup=: a specific opened occurrence, for asking about a one-off.
+      const unavailable = await loa.unavailableOn(req.guild, {
+        date, eventScheduleId: req.query.event || null, signupId: req.query.signup || null,
+      });
       res.json({ date, unavailable });
     } catch (err) {
       res.status(err.status || 500).json({ error: err.message || 'Failed to load LOAs.' });

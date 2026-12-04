@@ -85,6 +85,42 @@ function loaSkipsDate(entry, dateStr) {
   return Array.isArray(skips) && skips.includes(dateStr);
 }
 
+// Does this LOA concern the event being asked about? (Its date and time window
+// are checked separately.) Three kinds of question:
+//   - a weekly event's night (eventScheduleId): an LOA for that event, or for
+//     no particular event, counts; one for a different weekly event or for a
+//     one-off doesn't.
+//   - a one-off event (oneOff, with its signupId): an LOA filed for THAT
+//     one-off counts, and so does one for no particular event (whole night or
+//     a time window, checked against the one-off's own time); one for a weekly
+//     event or another one-off doesn't. Before saas_019 a one-off had no
+//     answer of its own, so every event LOA that night spilled onto it — out
+//     for the 8pm raid read as out for the 6pm one-off too.
+//   - the whole night (neither): every LOA that night counts.
+// The frontend has a copy (timeUtils.js) for the Event Calendar; the
+// conformance test holds the two together.
+function loaInScope(entry, { eventScheduleId = null, signupId = null, oneOff = false } = {}) {
+  if (entry?.signup_id) {
+    if (signupId) return String(entry.signup_id) === String(signupId);
+    return !eventScheduleId && !oneOff;
+  }
+  if (oneOff) return !entry?.event_schedule_id;
+  return !entry?.event_schedule_id || !eventScheduleId || entry.event_schedule_id === eventScheduleId;
+}
+
+// "HH:MM" on the guild's own clock for an instant — a one-off's starts_at as
+// the time its night's LOA windows are compared against.
+function clockInGuildTz(iso, guild) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: tzOf(guild), hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(d);
+  const get = (t) => parts.find((p) => p.type === t)?.value;
+  return `${get('hour')}:${get('minute')}`;
+}
+
 function httpError(status, message) {
   const err = new Error(message);
   err.status = status;
@@ -193,6 +229,19 @@ module.exports = function createLoa(supabase, identities = null) {
   // Re-resolve names on READ. display_name on the row is only a snapshot from
   // the moment it was filed, so an alias changed afterwards would keep showing
   // the old name everywhere the entry appears.
+  // A one-off's LOA (saas_019) points at the signup, which has no schedule
+  // entry to name it — so the title comes from the signup, read once for the
+  // whole list. Best-effort: a failed read leaves the LOA listed, unnamed.
+  async function withSignupTitles(guild, rows) {
+    const ids = [...new Set((rows || []).map((e) => e.signup_id).filter(Boolean).map(String))];
+    if (!ids.length) return rows || [];
+    const { data, error } = await tenantDb(supabase, guild.id)
+      .from('event_signups').select('id, title').in('id', ids);
+    if (error) { console.warn('loa: one-off titles unavailable:', error.message); return rows; }
+    const titleOf = new Map((data || []).map((s) => [String(s.id), s.title]));
+    return rows.map((e) => (e.signup_id ? { ...e, signup_title: titleOf.get(String(e.signup_id)) || null } : e));
+  }
+
   async function withNames(guild, rows) {
     if (!identities || !rows || !rows.length) return rows || [];
     try {
@@ -254,10 +303,28 @@ module.exports = function createLoa(supabase, identities = null) {
     // verified to collide, but with no event selected there's no time to
     // compare against, so it's a heads-up rather than a hard block — someone
     // out after 8pm is still available for the 6pm.
-    async unavailableOn(guild, { date, eventScheduleId = null }) {
+    //
+    // `signupId` names the occurrence being asked about, when the caller has
+    // one (a signup's own page, its reminder sweep). For a weekly event's
+    // night it changes nothing; for a one-off it is the only way to answer
+    // about that one-off rather than the whole night — see loaInScope.
+    async unavailableOn(guild, { date, eventScheduleId = null, signupId = null }) {
       if (!isValidDate(date)) throw httpError(400, 'Date must be in YYYY-MM-DD format.');
       const db = tenantDb(supabase, guild.id);
       const dow = dayOfWeek(date);
+
+      // A signup is either one night of a weekly event or a one-off. Read it
+      // here rather than trusting each caller to work out which, and a
+      // one-off's time, the same way.
+      let oneOff = false;
+      let oneOffTime = null;
+      if (signupId) {
+        const { data: s } = await db.from('event_signups')
+          .select('id, event_schedule_id, starts_at').eq('id', signupId).maybeSingle();
+        if (s && s.event_schedule_id) eventScheduleId = s.event_schedule_id;
+        else if (s) { oneOff = true; oneOffTime = clockInGuildTz(s.starts_at, guild); }
+      }
+
       // Every LOA the guild has ever filed, paged. Nothing prunes old entries,
       // and recurring ones stay in force for good, so this table only grows —
       // capped at 1,000 rows, whoever filed after the cutoff would simply be
@@ -266,9 +333,9 @@ module.exports = function createLoa(supabase, identities = null) {
       try {
         [data, eventRow] = await Promise.all([
           fetchAll(() => db.from('loa_entries').select(
-            'discord_id, display_name, type, event_date, event_schedule_id, start_date, end_date, day_of_week, start_time, end_time, reason, skip_dates',
+            'discord_id, display_name, type, event_date, event_schedule_id, signup_id, start_date, end_date, day_of_week, start_time, end_time, reason, skip_dates',
           ).order('id'), { label: 'loa_entries' }),
-          eventScheduleId
+          eventScheduleId && !oneOff
             ? db.from('event_schedule').select('event_time').eq('id', eventScheduleId).single().then((r) => r.data)
             : Promise.resolve(null),
         ]);
@@ -276,8 +343,8 @@ module.exports = function createLoa(supabase, identities = null) {
         console.error('loa.unavailableOn error:', err.message);
         throw httpError(500, 'Failed to load LOAs.');
       }
-      const eventTime = eventRow?.event_time || null;
-      const inScope = (e) => !e.event_schedule_id || !eventScheduleId || e.event_schedule_id === eventScheduleId;
+      const eventTime = oneOff ? oneOffTime : (eventRow?.event_time || null);
+      const inScope = (e) => loaInScope(e, { eventScheduleId, signupId, oneOff });
 
       const out = new Map();
       (data || []).forEach((e) => {
@@ -324,14 +391,32 @@ module.exports = function createLoa(supabase, identities = null) {
     // it's at/after a given time. `endTime` is optional on top of `startTime`
     // and turns the open-ended cutoff into a window ("out from 7 to 8, back
     // after") — mirrors submitRecurring's same three knobs.
-    async submitEvent(guild, { discordId, displayName, eventDate, eventScheduleId, startTime, endTime, reason }) {
+    //
+    // `signupId` picks an opened occurrence instead (saas_019). One night of a
+    // weekly event files exactly as picking that event does; a one-off files
+    // against the signup itself, which is the only way to name it — it has
+    // no schedule id, and its time can be edited or shared with another.
+    async submitEvent(guild, { discordId, displayName, eventDate, eventScheduleId, signupId = null, startTime, endTime, reason }) {
       const db = tenantDb(supabase, guild.id);
+      let oneOffId = null;
+      let eventName = null;
+      if (signupId) {
+        // Scoped: another guild's signup is unknown here, not forbidden.
+        const { data: s } = await db.from('event_signups')
+          .select('id, event_schedule_id, event_date, title').eq('id', signupId).maybeSingle();
+        if (!s) throw httpError(404, 'That event no longer exists.');
+        // The occurrence fixes the night; a date sent alongside it that
+        // disagrees means a stale page, not a second night to be out for.
+        if (eventDate && eventDate !== s.event_date) throw httpError(400, "That event isn't on that date.");
+        eventDate = s.event_date;
+        if (s.event_schedule_id) eventScheduleId = s.event_schedule_id;
+        else { oneOffId = s.id; eventScheduleId = null; eventName = s.title; }
+      }
       if (!isValidDate(eventDate)) throw httpError(400, 'Date must be in YYYY-MM-DD format.');
       const { cleanStart, cleanEnd } = parseTimeWindow(startTime, endTime);
-      if (!eventScheduleId && !cleanStart) throw httpError(400, 'Pick an event or a start time.');
+      if (!eventScheduleId && !oneOffId && !cleanStart) throw httpError(400, 'Pick an event or a start time.');
       const cleanReason = requireReason(reason);
 
-      let eventName = null;
       if (eventScheduleId) {
         const { data: ev, error: evErr } = await db.from('event_schedule')
           .select('id, name, day_of_week, event_time').eq('id', eventScheduleId).single();
@@ -353,6 +438,9 @@ module.exports = function createLoa(supabase, identities = null) {
         type: 'event',
         event_date: eventDate,
         event_schedule_id: eventScheduleId || null,
+        // Written only when set, so filing an ordinary LOA keeps working on a
+        // database that hasn't had saas_019 yet.
+        ...(oneOffId ? { signup_id: oneOffId } : {}),
         start_date: null,
         end_date: null,
         start_time: cleanStart,
@@ -363,7 +451,7 @@ module.exports = function createLoa(supabase, identities = null) {
       // The cleaned times go back with it: "9pm" is accepted on the way in but
       // isn't displayable, so an announcement built from the raw input would
       // show something the record doesn't contain.
-      return { id: row.id, eventName, displayName: resolvedName, startTime: cleanStart, endTime: cleanEnd };
+      return { id: row.id, eventName, eventDate, displayName: resolvedName, startTime: cleanStart, endTime: cleanEnd };
     },
 
     async submitRange(guild, { discordId, displayName, startDate, endDate, reason }) {
@@ -444,7 +532,7 @@ module.exports = function createLoa(supabase, identities = null) {
       const { data, error } = await tenantDb(supabase, guild.id).from('loa_entries').select('*')
         .eq('discord_id', discordId).order('created_at', { ascending: false });
       if (error) throw httpError(500, 'Failed to load LOAs.');
-      return withNames(guild, data || []);
+      return withNames(guild, await withSignupTitles(guild, data || []));
     },
 
     async all(guild, isAdmin) {
@@ -455,7 +543,7 @@ module.exports = function createLoa(supabase, identities = null) {
       } catch (err) {
         throw httpError(500, 'Failed to load LOAs.');
       }
-      return withNames(guild, data.map((e) => {
+      return withNames(guild, (await withSignupTitles(guild, data)).map((e) => {
         const out = { ...e };
         if (!isAdmin) delete out.reason;
         return out;
@@ -529,6 +617,8 @@ module.exports = function createLoa(supabase, identities = null) {
 };
 
 module.exports.loaSkipsDate = loaSkipsDate;
+module.exports.loaInScope = loaInScope;
+module.exports.clockInGuildTz = clockInGuildTz;
 
 module.exports.todayInGuildTz = todayInGuildTz;
 module.exports.parseTimeOfDay = parseTimeOfDay;

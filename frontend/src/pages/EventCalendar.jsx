@@ -12,7 +12,7 @@ import EmptyState from '../components/ui/EmptyState';
 import { useFlash } from '../components/ui/useFlash';
 import {
   todayInGuildTz, eventsForGuildDay, daySlot, isAfterMidnight,
-  fmtTimeEst, guildTimezone, getDisplayTimezone, loaSkipsDate,
+  fmtTimeEst, guildTimezone, getDisplayTimezone, loaSkipsDate, loaInScope,
 } from '../timeUtils';
 
 // ── WHAT THIS PAGE IS ───────────────────────────────────────────────────────
@@ -126,9 +126,13 @@ function loaWindowCovers(entry, eventTime) {
 // three projections are the same ones loa.unavailableOn applies server-side: a
 // one-off on its date, a range across every day it spans, a recurring entry on
 // each matching day-of-week. An entry scoped to a different event doesn't count.
-function loaCovering(entries, { date, time, eventScheduleId }) {
+//
+// `signupId` and `oneOff` say which occurrence a row is. A one-off has no
+// schedule id, and without them every event LOA that night matched it — the
+// same scope rule the server applies (loaInScope).
+function loaCovering(entries, { date, time, eventScheduleId, signupId = null, oneOff = false }) {
   const dow = dowOf(date);
-  const scoped = (e) => !e.event_schedule_id || !eventScheduleId || e.event_schedule_id === eventScheduleId;
+  const scoped = (e) => loaInScope(e, { eventScheduleId, signupId, oneOff });
   return entries.find((e) => {
     if (e.type === 'range') return e.start_date <= date && e.end_date >= date;
     if (e.type === 'event') return e.event_date === date && scoped(e) && loaWindowCovers(e, time);
@@ -259,7 +263,10 @@ export default function EventCalendar() {
           starts_at: s.starts_at,
           started: new Date(s.starts_at).getTime() <= Date.now(),
           closed: s.status !== 'open',
-          loa: loaCovering(myLoa, { date, time, eventScheduleId: s.event_schedule_id || null }),
+          loa: loaCovering(myLoa, {
+            date, time, eventScheduleId: s.event_schedule_id || null,
+            signupId: s.id, oneOff: !s.event_schedule_id,
+          }),
         };
       });
 

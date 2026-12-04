@@ -77,6 +77,19 @@ export function loaSkipsDate(entry, dateStr) {
   return Array.isArray(skips) && skips.includes(dateStr);
 }
 
+// Does this LOA concern the event being asked about? Mirror of loaInScope in
+// backend/loa.js (see there for the three kinds of question), held in step by
+// test/guildNightConformance.js. A one-off (oneOff, with its signupId) counts
+// only its own LOAs and whole-night ones — not the 8pm raid's.
+export function loaInScope(entry, { eventScheduleId = null, signupId = null, oneOff = false } = {}) {
+  if (entry?.signup_id) {
+    if (signupId) return String(entry.signup_id) === String(signupId);
+    return !eventScheduleId && !oneOff;
+  }
+  if (oneOff) return !entry?.event_schedule_id;
+  return !entry?.event_schedule_id || !eventScheduleId || entry.event_schedule_id === eventScheduleId;
+}
+
 // Events for one guild night, newest-last. Not a plain day_of_week filter:
 // Saturday night's list has to pull in the Sunday 00:30 row and leave Sunday
 // evening's rows out.

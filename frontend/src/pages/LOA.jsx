@@ -3,7 +3,7 @@ import axios from 'axios';
 import { useAuth } from '../auth';
 import { CalendarOff, CalendarX2, Plus, Trash2, Settings, X, Repeat, ChevronDown, Pencil, Check } from 'lucide-react';
 
-import { fmtTimeEst, fmtDatetime, todayInGuildTz, eventsForGuildDay, isAfterMidnight, guildDayOfWeek, loaSkipsDate } from '../timeUtils';
+import { fmtTimeEst, fmtDatetime, todayInGuildTz, eventsForGuildDay, isAfterMidnight, guildDayOfWeek, loaSkipsDate, guildTimezone } from '../timeUtils';
 import Tabs from '../components/ui/Tabs';
 import { PageShell } from '../components/ui/PageShell';
 import { useFlash } from '../components/ui/useFlash';
@@ -24,6 +24,10 @@ export default function LOA() {
   const [loaType, setLoaType] = useState('event');
   const [eventDate, setEventDate] = useState('');
   const [eventScheduleId, setEventScheduleId] = useState('');
+  // A one-off picked in the Single event list (saas_019): the signup's id,
+  // since a one-off has no schedule id to name it by.
+  const [eventSignupId, setEventSignupId] = useState('');
+  const [upcomingSignups, setUpcomingSignups] = useState([]);
   const [eventStartTime, setEventStartTime] = useState('');
   const [eventEndTime, setEventEndTime] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -80,6 +84,11 @@ export default function LOA() {
       })
       .catch((err) => setError(err.response?.data?.error || 'Failed to load.'))
       .finally(() => setLoading(false));
+    // Separate and best-effort: only the Single event picker needs these (for
+    // one-off events), and a failure here shouldn't take the LOA page with it.
+    axios.get('/api/signups')
+      .then((res) => setUpcomingSignups(res.data.signups || []))
+      .catch(() => setUpcomingSignups([]));
   };
 
   useEffect(() => { load(); }, []);
@@ -101,6 +110,16 @@ export default function LOA() {
     if (!eventDate) return [];
     return eventsForGuildDay(schedule, new Date(eventDate + 'T12:00:00').getDay());
   }, [eventDate, schedule]);
+
+  // That night's one-off events — opened signups with no weekly event behind
+  // them. Listed after the weekly events; a night with only one-offs used to
+  // say "No events scheduled" and leave no way to file for them.
+  const oneOffsOnDate = useMemo(() => {
+    if (!eventDate) return [];
+    return upcomingSignups
+      .filter((s) => !s.event_schedule_id && s.event_date === eventDate)
+      .sort((a, b) => String(a.starts_at).localeCompare(String(b.starts_at)));
+  }, [eventDate, upcomingSignups]);
 
   // An event is tied to one specific weekday, so it can only scope a recurring
   // LOA when exactly one day is picked — with several days selected there's no
@@ -175,6 +194,7 @@ export default function LOA() {
           type: 'event',
           event_date: eventDate,
           event_schedule_id: eventScheduleId || undefined,
+          signup_id: eventSignupId || undefined,
           start_time: eventStartTime || undefined,
           end_time: eventEndTime || undefined,
           reason,
@@ -211,7 +231,7 @@ export default function LOA() {
         });
         flash(submitTarget ? `LOA submitted for ${submitTarget.name}.` : 'LOA submitted.');
       }
-      setEventDate(''); setEventScheduleId(''); setEventStartTime(''); setEventEndTime(''); setStartDate(''); setEndDate('');
+      setEventDate(''); setEventScheduleId(''); setEventSignupId(''); setEventStartTime(''); setEventEndTime(''); setStartDate(''); setEndDate('');
       setRecurDays(new Set()); setRecurEventScheduleId(''); setRecurStartTime(''); setRecurEndTime(''); setReason(''); setSubmitFor(''); setSubmitForQuery('');
       load();
     } catch (err) {
@@ -317,6 +337,8 @@ export default function LOA() {
     const window = entry.start_time
       ? (entry.end_time ? `${fmtTimeEst(entry.start_time)} – ${fmtTimeEst(entry.end_time)}` : `from ${fmtTimeEst(entry.start_time)}`)
       : '';
+    // A one-off's LOA is named by the signup (the server adds signup_title).
+    if (entry.signup_id) return `${entry.signup_title || 'One-off event'}${window ? ` (${window})` : ''}`;
     if (ev) {
       const time = ev.event_time ? ` at ${fmtTimeEst(ev.event_time)}` : '';
       return `${ev.name}${time}${window ? ` (${window})` : ''}`;
@@ -353,6 +375,14 @@ export default function LOA() {
 
   const formatDateHeader = (dateStr) =>
     new Date(dateStr + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+
+  // "HH:MM" on the guild's clock for an instant: a one-off's starts_at, in
+  // the form fmtTimeEst expects.
+  function clockOf(iso) {
+    return new Date(iso).toLocaleTimeString('en-GB', {
+      timeZone: guildTimezone(), hour: '2-digit', minute: '2-digit', hour12: false,
+    });
+  }
 
   function shortDate(dateStr) {
     return new Date(dateStr + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -515,7 +545,7 @@ export default function LOA() {
       }));
   }, [upcomingAbsent, todayStr, lookaheadDates, recurringEntries]);
 
-  const canSubmitEvent = loaType === 'event' && eventDate && (eventScheduleId || eventStartTime) && reason.trim();
+  const canSubmitEvent = loaType === 'event' && eventDate && (eventScheduleId || eventSignupId || eventStartTime) && reason.trim();
   const canSubmitRange = loaType === 'range' && startDate && endDate && reason.trim();
   const canSubmitRecurring = loaType === 'recurring' && recurDays.size > 0 && reason.trim();
 
@@ -679,19 +709,30 @@ export default function LOA() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="eyebrow text-[10px] text-ash block mb-2">Date</label>
-                    <input type="date" value={eventDate} onChange={(e) => { setEventDate(e.target.value); setEventScheduleId(''); }}
+                    <input type="date" value={eventDate} onChange={(e) => { setEventDate(e.target.value); setEventScheduleId(''); setEventSignupId(''); }}
                       className="w-full bg-hall border border-line rounded-lg px-4 py-2.5 text-bone focus:outline-none focus:border-brass" />
                   </div>
                   <div>
                     <label className="eyebrow text-[10px] text-ash block mb-2">Event <span className="text-ash/50">(optional — leave blank to use a start time instead)</span></label>
-                    {eventsOnDate.length === 0 && eventDate ? (
+                    {eventsOnDate.length === 0 && oneOffsOnDate.length === 0 && eventDate ? (
                       <p className="text-ash text-sm py-2.5">No events scheduled for {DAYS[new Date(eventDate + 'T12:00:00').getDay()]}.</p>
                     ) : (
-                      <select value={eventScheduleId} onChange={(e) => setEventScheduleId(e.target.value)}
+                      // One list, two kinds: a weekly event is picked by its
+                      // schedule id, a one-off by its signup's id. The prefix
+                      // says which, so the two can't be confused.
+                      <select
+                        value={eventScheduleId ? `w:${eventScheduleId}` : eventSignupId ? `o:${eventSignupId}` : ''}
+                        onChange={(e) => {
+                          const [kind, id] = [e.target.value.slice(0, 2), e.target.value.slice(2)];
+                          setEventScheduleId(kind === 'w:' ? id : '');
+                          setEventSignupId(kind === 'o:' ? id : '');
+                        }}
                         className="w-full bg-hall border border-line rounded-lg px-4 py-2.5 text-bone focus:outline-none focus:border-brass">
                         <option value="">— select event —</option>
-                        {eventsOnDate.map((s) => <option key={s.id} value={s.id}>{s.name}{s.event_time ? ` (${fmtTimeEst(s.event_time)})` : ''}</option>)}
-
+                        {eventsOnDate.map((s) => <option key={s.id} value={`w:${s.id}`}>{s.name}{s.event_time ? ` (${fmtTimeEst(s.event_time)})` : ''}</option>)}
+                        {oneOffsOnDate.map((s) => (
+                          <option key={s.id} value={`o:${s.id}`}>{s.title} ({fmtTimeEst(clockOf(s.starts_at))}) · one-off</option>
+                        ))}
                       </select>
                     )}
                   </div>

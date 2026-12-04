@@ -714,7 +714,7 @@ app.get('/api/loa/all', async (req, res) => {
 // Submit an LOA (per-event or range)
 app.post('/api/loa', async (req, res) => {
   if (!loa) return res.status(503).json({ error: 'Database not configured.' });
-  const { type, event_date, event_schedule_id, start_date, end_date, day_of_week, start_time, end_time, reason, discord_id, display_name } = req.body || {};
+  const { type, event_date, event_schedule_id, signup_id, start_date, end_date, day_of_week, start_time, end_time, reason, discord_id, display_name } = req.body || {};
   // Admins can submit on a member's behalf by passing discord_id/display_name;
   // anyone else's request is always attributed to themselves regardless of
   // what the body says.
@@ -725,8 +725,10 @@ app.post('/api/loa', async (req, res) => {
     let result;
     let entry;
     if (type === 'event') {
-      result = await loa.submitEvent(req.guild, { discordId: targetId, displayName: targetName, eventDate: event_date, eventScheduleId: event_schedule_id, startTime: start_time, endTime: end_time, reason });
-      entry = { type: 'event', eventDate: event_date };
+      // signup_id: an opened occurrence picked by id — the only way to name a
+      // one-off event (saas_019). The returned date is the occurrence's own.
+      result = await loa.submitEvent(req.guild, { discordId: targetId, displayName: targetName, eventDate: event_date, eventScheduleId: event_schedule_id, signupId: signup_id || null, startTime: start_time, endTime: end_time, reason });
+      entry = { type: 'event', eventDate: result.eventDate };
     } else if (type === 'range') {
       result = await loa.submitRange(req.guild, { discordId: targetId, displayName: targetName, startDate: start_date, endDate: end_date, reason });
       entry = { type: 'range', startDate: start_date, endDate: end_date };

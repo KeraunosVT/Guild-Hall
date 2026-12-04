@@ -301,7 +301,9 @@ module.exports = function createEventSignups(supabase, identities = null) {
       try {
         [roster, unavailable] = await Promise.all([
           listMembers(guild),
-          loa.unavailableOn(guild, { date: signup.event_date, eventScheduleId: signup.event_schedule_id || null }),
+          // signupId: so a one-off counts only the LOAs for it (and for no
+          // particular event), not every LOA that night — see loaInScope.
+          loa.unavailableOn(guild, { date: signup.event_date, eventScheduleId: signup.event_schedule_id || null, signupId: signup.id }),
         ]);
       } catch (err) {
         // Needs Discord for the member list. Not worth failing the attendee
@@ -794,7 +796,9 @@ module.exports = function createEventSignups(supabase, identities = null) {
       const [{ data: entries }, roster, unavailable] = await Promise.all([
         dbFor(guild).from('event_signup_entries').select('discord_id').eq('signup_id', signup.id),
         listMembers(guild),
-        loa.unavailableOn(guild, { date: signup.event_date, eventScheduleId: signup.event_schedule_id || null }),
+        // signupId: excused from THIS event. Out for the 8pm raid no longer
+        // excuses a member from the reminder for a 6pm one-off the same night.
+        loa.unavailableOn(guild, { date: signup.event_date, eventScheduleId: signup.event_schedule_id || null, signupId: signup.id }),
       ]);
       const answered = new Set((entries || []).map((e) => String(e.discord_id)));
       const excused = new Set(unavailable.map((u) => String(u.discord_id)));

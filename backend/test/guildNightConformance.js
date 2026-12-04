@@ -175,6 +175,31 @@ describe('loaSkipsDate is identical on both sides', () => {
   });
 });
 
+describe('loaInScope is identical on both sides', () => {
+  // The Event Calendar decides "you're away" in the browser; the signup page,
+  // reminders and party builder decide it on the server. A drift reminds a
+  // member about an event their calendar says they're excused from.
+  const ENTRIES = [
+    {}, { event_schedule_id: 'raid' }, { event_schedule_id: 'other' },
+    { signup_id: 'arena' }, { signup_id: 'boss' }, null,
+  ];
+  const QUESTIONS = [
+    {}, { eventScheduleId: 'raid' }, { eventScheduleId: 'other' },
+    { signupId: 'arena', oneOff: true }, { signupId: 'boss', oneOff: true },
+    { signupId: 'raid-tue', eventScheduleId: 'raid' }, { oneOff: true },
+  ];
+
+  test('every entry against every question', () => {
+    const mismatches = [];
+    for (const e of ENTRIES) {
+      for (const q of QUESTIONS) {
+        if (be.loaInScope(e, q) !== fe.loaInScope(e, q)) mismatches.push(`${JSON.stringify(e)} ? ${JSON.stringify(q)}`);
+      }
+    }
+    assert.deepEqual(mismatches, []);
+  });
+});
+
 describe('a guild switch leaves nothing behind in the browser', () => {
   test('each guild in turn, in both orders, matches the backend', () => {
     const mismatches = [];

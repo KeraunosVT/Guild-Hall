@@ -122,6 +122,9 @@ module.exports = function createEventDetail(supabase, deps) {
       ]);
 
       const [unavailable, signupView, lateRequests] = await Promise.all([
+        // No signupId: a logged night isn't linked to a signup, so for a
+        // one-off night this can't tell which one-off it was and answers for
+        // the whole night instead.
         event.event_date && loa
           ? loa.unavailableOn(guild, { date: event.event_date, eventScheduleId: event.event_schedule_id || null })
             .catch((err) => { console.error('eventDetail: LOA lookup failed:', err.message); return []; })
