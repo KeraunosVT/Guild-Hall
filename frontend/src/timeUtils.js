@@ -13,12 +13,19 @@
 // The defaults exist only to keep these functions total if something calls them
 // before configuration; GuildProvider blocks rendering until the real values
 // have landed, so nothing user-facing should ever see them.
-let guildTz = 'America/New_York';
-let dayStart = '01:00';
+const DEFAULT_TZ = 'America/New_York';
+const DEFAULT_DAY_START = '01:00';
+let guildTz = DEFAULT_TZ;
+let dayStart = DEFAULT_DAY_START;
 
+// A missing or malformed value falls back to the DEFAULT, exactly as
+// backend/loa.js's dayStartMinOf and tzOf do — not to whatever the previous
+// guild set. Keeping the old value meant that after switching guilds, a guild
+// whose day_start didn't parse was shown the last guild's rollover while the
+// server used 01:00. test/guildNightConformance.js pins the two together.
 export function configureGuildTime({ timezone, dayStart: start } = {}) {
-  if (timezone) guildTz = timezone;
-  if (/^\d{2}:\d{2}$/.test(start || '')) dayStart = start;
+  guildTz = timezone || DEFAULT_TZ;
+  dayStart = /^\d{2}:\d{2}$/.test(start || '') ? start : DEFAULT_DAY_START;
 }
 
 // Accessors, not constants. `export const GUILD_TZ = guildTz` would freeze the

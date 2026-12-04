@@ -15,6 +15,8 @@ const SUITES = [
   ['paged reads', 'pagedRead.js', false],
   // One member, many scoreboard spellings: Roster, profile and Names agree.
   ['name matching', 'nameMatching.js', false],
+  // The guild-night rule's two copies, backend and browser, per guild.
+  ['guild-night conformance', 'guildNightConformance.js', false],
   // Stubbed data module, so it runs without a database too.
   ['elite timer buttons', 'eliteButtons.js', false],
   // Pure rules — who the pool shows a leader, and availability across timezones.
