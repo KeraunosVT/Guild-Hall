@@ -3,7 +3,7 @@
 // REST API does not expose), and handles the guild's slash commands.
 const {
   Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder, MessageFlags, ChannelType,
-  ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle,
 } = require('discord.js');
 const createEliteTimers = require('./eliteTimers');
 const createLoa = require('./loa');
@@ -386,7 +386,7 @@ async function handleInteraction(interaction) {
     // one process — the message is still sitting there, and someone clicking it
     // after a server is deregistered deserves an answer rather than silence.
     if (interaction.isAutocomplete()) return interaction.respond([]).catch(() => {});
-    if (!interaction.isChatInputCommand() && !interaction.isButton()) return;
+    if (!interaction.isChatInputCommand() && !interaction.isButton() && !interaction.isModalSubmit()) return;
     return interaction.reply({
       content: 'This server is not registered with Guild Hall (or its access is suspended).',
       flags: MessageFlags.Ephemeral,
@@ -400,6 +400,13 @@ async function handleInteraction(interaction) {
   if (interaction.isButton()) {
     if (String(interaction.customId || '').startsWith('et:')) return handleEliteButton(interaction);
     return handleButton(interaction);
+  }
+  // The only modal is the signup post's LOA reason box. Like the buttons, it
+  // carries no guild of its own: the tenant was resolved above, from the
+  // server it was submitted in.
+  if (interaction.isModalSubmit()) {
+    if (String(interaction.customId || '').startsWith('signup:loaform:')) return handleSignupLoaForm(interaction);
+    return;
   }
   if (!interaction.isChatInputCommand()) return;
   if (interaction.commandName === 'elitetimer') return handleReport(interaction);
@@ -1203,8 +1210,8 @@ function signupComponents(view) {
     new ButtonBuilder().setCustomId(`signup:join:${view.id}`).setLabel("I'm in").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId(`signup:leave:${view.id}`).setLabel('Withdraw').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`signup:who:${view.id}`).setLabel("Who's coming?").setStyle(ButtonStyle.Secondary),
-    // Not a Link-style button: Discord renders those grey, and this one is meant
-    // to stand out. The click replies privately with the link instead.
+    // Unlike Withdraw, this one DOES declare an absence: it opens a pop-up for
+    // the reason and files a real LOA for this event (handleSignupLoaForm).
     new ButtonBuilder().setCustomId(`signup:loa:${view.id}`).setLabel('LOA').setStyle(ButtonStyle.Danger),
   )];
 }
@@ -1344,20 +1351,26 @@ async function editSignupMessage(guildHall, signupId) {
 }
 
 // ── Button handling ───────────────────────────────────────────────────────
-const LOA_URL = 'https://guild-hall.gg/loa';
-
 async function handleButton(interaction) {
   const [ns, action, signupId] = String(interaction.customId || '').split(':');
   if (ns !== 'signup') return;
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  // A modal has to be the interaction's FIRST response, so this one can't be
+  // deferred like the rest. The LOA button used to reply with a link to the
+  // website — which, for a member on a phone mid-raid-call, meant a browser,
+  // a sign-in and a form to say what the post had already told it.
   if (action === 'loa') {
-    return interaction.editReply({
-      content: "Can't make it? File an LOA so officers can plan around it.",
-      components: [new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setLabel('Open LOA page').setURL(LOA_URL).setStyle(ButtonStyle.Link),
-      )],
-    }).catch(() => {});
+    if (!loa || !signups || !signupId) {
+      return interaction.reply({ content: 'LOA tracking is not available right now.', flags: MessageFlags.Ephemeral }).catch(() => {});
+    }
+    // For the pop-up's heading only; the form re-reads the signup on submit.
+    const title = interaction.message?.embeds?.[0]?.title || '';
+    return interaction.showModal(signupLoaModal(signupId, title)).catch((err) => {
+      console.error('LOA modal error:', err.message);
+    });
   }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   if (!signups) return interaction.editReply('Signups are not configured right now.');
   if (!signupId) return interaction.editReply('That button is missing its event — the post may be from an older version.');
 
@@ -1369,6 +1382,76 @@ async function handleButton(interaction) {
   } catch (err) {
     console.error('Signup button error:', err.message);
     await interaction.editReply(err.status ? err.message : 'Something went wrong with that.').catch(() => {});
+  }
+}
+
+// The LOA button's pop-up: just the reason, since the post already says which
+// event and night it's for. Discord caps a modal title at 45 characters.
+function signupLoaModal(signupId, title) {
+  const heading = `LOA: ${title || 'this event'}`;
+  return new ModalBuilder()
+    .setCustomId(`signup:loaform:${signupId}`)
+    .setTitle(heading.length > 45 ? `${heading.slice(0, 44)}…` : heading)
+    .addComponents(new ActionRowBuilder().addComponents(
+      new TextInputBuilder()
+        .setCustomId('reason')
+        .setLabel('Reason (officers only see this)')
+        .setStyle(TextInputStyle.Paragraph)
+        .setRequired(true)
+        .setMaxLength(500)
+        .setPlaceholder('e.g. Working late'),
+    ));
+}
+
+// Files the LOA for THIS event — against the weekly event when the signup is
+// one of its nights, against the signup itself when it's a one-off (both
+// decided in loa.submitEvent from the signup id) — then takes the member off
+// the list. Withdrawing comes second, after the LOA has saved, so a failure
+// can't leave someone neither signed up nor on LOA.
+async function handleSignupLoaForm(interaction) {
+  const signupId = String(interaction.customId).slice('signup:loaform:'.length);
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  if (!loa || !signups) return interaction.editReply('LOA tracking is not available right now.');
+  const guildHall = interaction.guildHall;
+
+  try {
+    const view = await signups.detail(guildHall, signupId);
+
+    // One that already covers this event is reported, not duplicated: a second
+    // row would announce a second time and need cancelling twice.
+    const already = await loa.unavailableOn(guildHall, {
+      date: view.event_date, eventScheduleId: view.event_schedule_id || null, signupId: view.id,
+    }).catch(() => []);
+    if (already.some((e) => String(e.discord_id) === String(interaction.user.id))) {
+      return interaction.editReply("You already have an LOA on file that covers this one. See or cancel it with `/loa cancel`.");
+    }
+
+    const saved = await loa.submitEvent(guildHall, {
+      discordId: interaction.user.id,
+      displayName: displayNameFor(interaction.user),
+      signupId: view.id,
+      reason: interaction.fields.getTextInputValue('reason'),
+    });
+
+    const left = await signups.withdraw(guildHall, signupId, { discordId: interaction.user.id }).catch((err) => {
+      console.error(`Signup withdraw after LOA failed for ${interaction.user.id}:`, err.message);
+      return null;
+    });
+    if (left?.removed) refreshSignupMessage(guildHall, signupId);
+
+    const unix = Math.floor(new Date(view.starts_at).getTime() / 1000);
+    await interaction.editReply(`Recorded ✅ — LOA filed for **${view.title}** (<t:${unix}:F>).`
+      + (left?.removed ? '\nYour name is off the signup list too.' : ''));
+
+    // Announced like a /loa filing, and remembered so cancelling deletes it.
+    const messageId = await announceLoaEntry(guildHall, {
+      type: 'event', displayName: saved.displayName, eventName: saved.eventName, eventDate: saved.eventDate,
+      startTime: saved.startTime, endTime: saved.endTime,
+    });
+    if (messageId) await loa.setMessageId(guildHall, saved.id, messageId);
+  } catch (err) {
+    if (!err.status) console.error('Signup LOA form error:', err.message);
+    await interaction.editReply(err.status ? err.message : 'Something went wrong filing that LOA.').catch(() => {});
   }
 }
 
@@ -1390,7 +1473,7 @@ async function handleSignupLeave(interaction, signupId) {
   // member back to undecided; if they actually can't come, that's an LOA, and
   // this is the one moment they're guaranteed to be reading a message about it.
   await interaction.editReply(removed
-    ? "Withdrawn — you're back to undecided. If you know you can't make it, file an LOA with `/loa` so officers can plan around it."
+    ? "Withdrawn — you're back to undecided. If you know you can't make it, press **LOA** on the post so officers can plan around it."
     : "You weren't signed up for this one.");
   if (removed) refreshSignupMessage(interaction.guildHall, signupId);
 }
@@ -1425,7 +1508,7 @@ async function sendSignupReminders(guildHall, signup, recipients) {
   if (!ready || !client || !recipients?.length) return;
   const unix = Math.floor(new Date(signup.starts_at).getTime() / 1000);
   const text = `⏰ **${signup.title}** starts <t:${unix}:R> (<t:${unix}:t>) and we haven't heard from you.\n`
-    + 'Hit **I\'m in** on the signup post if you\'re coming — or file an LOA with `/loa` if you\'re not.';
+    + 'Hit **I\'m in** on the signup post if you\'re coming — or **LOA** there if you\'re not.';
   let sent = 0;
   for (const m of recipients) {
     try {
@@ -1712,6 +1795,12 @@ module.exports.__test = {
   // guild, only an occurrence id, so tenant resolution has to happen before the
   // id is trusted. Exposed so that path can be exercised too.
   handleButton,
+  // The signup post's LOA button: the pop-up and the form it submits.
+  // setLoaModules lets test/signupLoaButton.js stub loa and signups so the
+  // order of things (file first, withdraw second) is checked with no database.
+  handleSignupLoaForm,
+  signupLoaModal,
+  setLoaModules: (m) => { loa = m.loa; signups = m.signups; },
   signupEmbed,
   signupComponents,
   signupMention,

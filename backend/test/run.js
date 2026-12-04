@@ -26,6 +26,8 @@ const SUITES = [
   ['LOA nights', 'loaOccurrences.js', false],
   // An LOA for one one-off event, and which event each LOA counts against.
   ['LOA one-offs', 'loaOneOffs.js', false],
+  // The signup post's LOA button: file first, withdraw second, no duplicates.
+  ['signup LOA button', 'signupLoaButton.js', false],
   // Stubbed data module, so it runs without a database too.
   ['elite timer buttons', 'eliteButtons.js', false],
   // Pure rules — who the pool shows a leader, and availability across timezones.

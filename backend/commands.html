@@ -492,11 +492,11 @@
 
       <article class="entry">
         <div class="entry-head">
-          <span class="signature">I'm in &nbsp;·&nbsp; Withdraw &nbsp;·&nbsp; Who's coming?</span>
+          <span class="signature">I'm in &nbsp;·&nbsp; Withdraw &nbsp;·&nbsp; Who's coming? &nbsp;·&nbsp; LOA</span>
           <span class="chip chip-all">Everyone</span>
         </div>
         <div class="entry-body">
-          <p>When officers open signups for a night, the bot posts the event with three buttons. There
+          <p>When officers open signups for a night, the bot posts the event with four buttons. There
             is nothing to type — press one, and the post updates itself with who is coming, grouped by
             Tank, DPS and Healer.</p>
           <div class="args scroller">
@@ -506,15 +506,15 @@
                 <tr><td><code>I'm in</code></td><td><span class="req">counts you</span></td><td>Pressing it twice changes nothing — you are counted once or not at all. If the night is capped and full, you join a waitlist instead and are told your place in it.</td></tr>
                 <tr><td><code>Withdraw</code></td><td><span class="opt">undoes it</span></td><td>Takes your name back off. If you were holding a slot on a capped night, whoever has waited longest moves into it straight away.</td></tr>
                 <tr><td><code>Who's coming?</code></td><td><span class="opt">private</span></td><td>The full list and the role split, answered only to you so the channel stays clean.</td></tr>
+                <tr><td><code>LOA</code></td><td><span class="req">files an absence</span></td><td>Asks only for a reason — the post already says which event and night — then files an LOA for this event and announces it like <code>/loa</code> does. If you were signed up, your name comes off the list too. One you already have on file for it is pointed out, not duplicated.</td></tr>
               </tbody>
             </table>
           </div>
           <div class="aside">
             <span class="marker">Not a no</span>
-            <span>There is no "can't make it" button, and that is deliberate. Signing up says
-              <em>I'm coming</em>; saying nothing means nobody knows either way. If you know you're out,
-              file it with <code>/loa</code> — that is the record officers plan around, and withdrawing
-              is not the same thing.</span>
+            <span>Withdraw is not "can't make it". Signing up says <em>I'm coming</em>; withdrawing just
+              takes that back, and nobody knows either way. If you know you're out, press
+              <code>LOA</code> (or use <code>/loa</code>) — an LOA is the record officers plan around.</span>
           </div>
           <div class="aside">
             <span class="marker">The ping</span>

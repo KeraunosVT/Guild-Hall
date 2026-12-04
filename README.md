@@ -34,7 +34,7 @@ One deployment serves **many guilds**. Each Discord server is a tenant row in th
 - `/loa` — submit or cancel leave of absence from Discord
 - `/attendance` — snap the caller's voice channel and log attendance for a scheduled event
 - `/announce` — post a timed announcement (e.g. "get into CTA Comms") with a timestamp that renders in each viewer's own timezone
-- **Signup buttons** — not a command: signup posts carry *I'm in* / *Withdraw* / *Who's coming?*. Everything needed to act on a click is in the button itself, so posts stay live across restarts and deploys. The full member-facing reference is served at `/commands`
+- **Signup buttons** — not a command: signup posts carry *I'm in* / *Withdraw* / *Who's coming?* / *LOA*. Everything needed to act on a click is in the button itself, so posts stay live across restarts and deploys. **LOA** opens a pop-up asking only for the reason — the post already says which event and night — and files an LOA for that event: against the weekly event for one of its nights, against the signup itself for a one-off. It's announced like a `/loa` filing, and the member is then taken off the signup if they were on it — after the LOA has saved, so a failure can't leave them neither signed up nor on LOA. One already on file for that event is pointed out instead of duplicated. It used to reply with a link to the website. The full member-facing reference is served at `/commands`
 
 ## Tech stack
 
