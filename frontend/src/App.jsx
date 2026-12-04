@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Outlet } from 'react-router-dom
 import { AuthProvider, useAuth } from './auth';
 import { GuildProvider, useGuild } from './guild';
 import Sidebar, { SIDEBAR_COLLAPSE_KEY, getInitialSidebarCollapsed } from './components/Sidebar';
+import ErrorBoundary, { RouteErrorBoundary } from './components/ErrorBoundary';
 import Topbar from './components/Topbar';
 import EliteTimerBar from './components/EliteTimerBar';
 import Sigil from './components/Sigil';
@@ -63,8 +64,13 @@ function Layout() {
       <div className="flex-1 min-w-0 flex flex-col">
         <EliteTimerBar />
         <Topbar collapsed={collapsed} onToggleSidebar={toggleSidebar} />
+        {/* Around the page, not the shell: a page that throws while rendering
+            leaves the sidebar and topbar standing, so there's somewhere to go.
+            It clears itself when the route changes. */}
         <main className="flex-1 overflow-y-auto">
-          <Outlet />
+          <RouteErrorBoundary>
+            <Outlet />
+          </RouteErrorBoundary>
         </main>
       </div>
     </div>
@@ -140,7 +146,15 @@ function Gate() {
   return <GuildGate><Outlet /></GuildGate>;
 }
 
+// The outermost floor: the shell itself, the login screen, the guild gate, the
+// public pages and the fill-pool site. Nothing to navigate to from here, so it
+// is fullscreen and offers a reload. Pages inside the shell get their own
+// boundary (Layout above), so this one only catches what that one can't.
 function App() {
+  return <ErrorBoundary fullscreen><AppRoutes /></ErrorBoundary>;
+}
+
+function AppRoutes() {
   // No GuildProvider: the fill pool has no active guild, and most of its users
   // have none at all.
   if (IS_MERC) return <AuthProvider><MercApp /></AuthProvider>;
