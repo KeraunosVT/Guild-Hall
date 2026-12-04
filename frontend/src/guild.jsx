@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import axios from 'axios';
 import { useAuth } from './auth';
-import { configureGuildTime } from './timeUtils';
+import { configureGuildTime, getMemberTimezone } from './timeUtils';
 
 // ── WHICH GUILD IS THIS BROWSER LOOKING AT ──────────────────────────────────
 // One deployment serves many guilds, so guild identity cannot be compiled into
@@ -26,6 +26,25 @@ const ACTIVE_GUILD_KEY = 'activeGuildId';
 function applyHeader(guildId) {
   if (guildId) axios.defaults.headers.common['x-guild-id'] = guildId;
   else delete axios.defaults.headers.common['x-guild-id'];
+}
+
+// Tells the server which timezone this member is in, so the /loa Discord
+// command can read their times on their own clock without asking — Discord
+// never tells a bot where someone is. Sent from here, once a guild has loaded,
+// because every /api route needs the guild header this file sets. Stored once
+// per person, not per guild, so the key is the member's alone. Only sent when
+// it changed since the last successful save from this browser; a failure just
+// retries next visit.
+function syncMemberTimezone(userId) {
+  if (!userId) return;
+  const tz = getMemberTimezone();
+  const key = `syncedTimezone:${userId}`;
+  let last = null;
+  try { last = localStorage.getItem(key); } catch { /* storage blocked */ }
+  if (!tz || last === tz) return;
+  axios.put('/api/my-timezone', { timezone: tz })
+    .then(() => { try { localStorage.setItem(key, tz); } catch { /* storage blocked */ } })
+    .catch(() => {});
 }
 
 export function GuildProvider({ children }) {
@@ -79,6 +98,7 @@ export function GuildProvider({ children }) {
         // live, and a component that formats a time before this runs would show
         // the fallback rollover rather than this guild's.
         if (g) configureGuildTime({ timezone: g.timezone, dayStart: g.dayStart });
+        if (g) syncMemberTimezone(user?.id);
         if (g?.house) document.title = `${g.house} — Guild Hall`;
         setError(null);
       } catch (err) {

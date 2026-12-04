@@ -200,6 +200,61 @@ describe('loaInScope is identical on both sides', () => {
   });
 });
 
+describe('member-clock conversion is identical on both sides, per guild', () => {
+  // The LOA form converts in the browser; /loa converts on the server. A drift
+  // files the same "8pm" as two different guild times depending on where it
+  // was typed.
+  const ZONES = ['America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Europe/London',
+    'Europe/Paris', 'Australia/Sydney', 'Asia/Kolkata', 'UTC', null, 'Not/A_Zone'];
+  // Ordinary nights plus both sides of the US and EU DST changes.
+  const NIGHTS = ['2026-11-21', '2026-03-07', '2026-03-08', '2026-03-28', '2026-03-29', '2026-10-24', '2026-10-31', '2026-11-01'];
+  const SOME_GUILDS = GUILDS.filter((g) => ['default', 'late rollover', 'midnight rollover', 'half-hour rollover', 'null fields'].includes(g.name));
+
+  for (const g of SOME_GUILDS) {
+    test(`localToGuildTime and guildToLocalTime match — ${g.name}`, () => asGuild(g, () => {
+      const mismatches = [];
+      for (const tz of ZONES) {
+        for (const night of NIGHTS) {
+          for (const t of CLOCK) {
+            const a = be.localToGuildTime(t, tz, night, g);
+            const b = fe.localToGuildTime(t, tz, night);
+            if (a !== b) mismatches.push(`to guild ${tz} ${night} ${t}: backend=${a} frontend=${b}`);
+            const c = be.guildToLocalTime(t, tz, night, g);
+            const d = fe.guildToLocalTime(t, tz, night);
+            if (c !== d) mismatches.push(`to local ${tz} ${night} ${t}: backend=${c} frontend=${d}`);
+          }
+        }
+      }
+      assert.deepEqual(mismatches.slice(0, 20), []);
+    }));
+  }
+
+  test('nextNightOn matches for every weekday', () => asGuild(GUILDS[0], () => {
+    for (let dow = 0; dow < 7; dow += 1) {
+      for (const from of ['2026-11-16', '2026-11-22', '2026-12-31']) {
+        assert.equal(be.nextNightOn(dow, GUILDS[0], from), fe.nextNightOn(dow, from), `${dow} from ${from}`);
+      }
+    }
+  }));
+
+  test('zoneLabel and isValidTimeZone match', () => {
+    const ms = Date.parse('2026-11-21T17:00:00Z');
+    for (const tz of ZONES) {
+      assert.equal(be.zoneLabel(tz, ms), fe.zoneLabel(tz, ms), String(tz));
+      assert.equal(be.isValidTimeZone(tz), fe.isValidTimeZone(tz), String(tz));
+    }
+  });
+
+  test("fmtTimeEst labels with the guild's zone, not always ET", () => {
+    asGuild({ timezone: 'Europe/London', day_start: '01:00' }, () => {
+      assert.match(fe.fmtTimeEst('21:00'), /^9:00 PM (GMT|BST)/);
+    });
+    asGuild(GUILDS[0], () => {
+      assert.equal(fe.fmtTimeEst('21:00'), '9:00 PM ET');
+    });
+  });
+});
+
 describe('a guild switch leaves nothing behind in the browser', () => {
   test('each guild in turn, in both orders, matches the backend', () => {
     const mismatches = [];

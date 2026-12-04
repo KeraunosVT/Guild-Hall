@@ -3,7 +3,10 @@ import axios from 'axios';
 import { useAuth } from '../auth';
 import { CalendarOff, CalendarX2, Plus, Trash2, Settings, X, Repeat, ChevronDown, Pencil, Check } from 'lucide-react';
 
-import { fmtTimeEst, fmtDatetime, todayInGuildTz, eventsForGuildDay, isAfterMidnight, guildDayOfWeek, loaSkipsDate, guildTimezone } from '../timeUtils';
+import {
+  fmtTimeEst, fmtDatetime, todayInGuildTz, eventsForGuildDay, isAfterMidnight, guildDayOfWeek, loaSkipsDate, guildTimezone,
+  getMemberTimezone, localToGuildTime, nextNightOn, zoneLabel, TIMEZONE_OPTIONS,
+} from '../timeUtils';
 import Tabs from '../components/ui/Tabs';
 import { PageShell } from '../components/ui/PageShell';
 import { useFlash } from '../components/ui/useFlash';
@@ -38,6 +41,27 @@ export default function LOA() {
   const [recurEndTime, setRecurEndTime] = useState('');
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // The clock the start/end boxes are on: the member's own (Settings, else
+  // their browser), changeable here for one-off cases. Converted to the
+  // guild's clock on submit — the server, the board and Discord only ever see
+  // guild time.
+  const [inputTz, setInputTz] = useState(getMemberTimezone);
+  const guildTz = guildTimezone();
+  const tzOptions = useMemo(() => (TIMEZONE_OPTIONS.some((o) => o.value === inputTz)
+    ? TIMEZONE_OPTIONS
+    : [{ value: inputTz, label: inputTz.replace(/_/g, ' ') }, ...TIMEZONE_OPTIONS]), [inputTz]);
+  // The night a time is converted against: the picked date for a single event,
+  // the next such night for a recurring day. Falls back to tonight before a
+  // date or day is picked, so the preview still shows something sensible.
+  const eventNight = () => eventDate || todayInGuildTz();
+  const recurNight = (day) => nextNightOn(day ?? [...recurDays][0] ?? new Date(`${todayInGuildTz()}T12:00:00Z`).getUTCDay());
+  const toGuild = (hhmm, night) => (hhmm ? localToGuildTime(hhmm, inputTz, night) : undefined);
+  // "= 9:00 PM ET for the guild" under a time box, when the member isn't on
+  // the guild's clock.
+  const guildPreview = (hhmm, night) => (hhmm && inputTz !== guildTz
+    ? `= ${fmtTimeEst(localToGuildTime(hhmm, inputTz, night))} for the guild`
+    : null);
 
   const [showScheduleAdmin, setShowScheduleAdmin] = useState(false);
   const [newEventName, setNewEventName] = useState('');
@@ -195,8 +219,9 @@ export default function LOA() {
           event_date: eventDate,
           event_schedule_id: eventScheduleId || undefined,
           signup_id: eventSignupId || undefined,
-          start_time: eventStartTime || undefined,
-          end_time: eventEndTime || undefined,
+          // Typed on the member's clock; sent on the guild's.
+          start_time: toGuild(eventStartTime, eventDate),
+          end_time: toGuild(eventEndTime, eventDate),
           reason,
           discord_id: submitTarget?.id,
           display_name: submitTarget?.name,
@@ -211,8 +236,9 @@ export default function LOA() {
           type: 'recurring',
           day_of_week: day,
           event_schedule_id: days.length === 1 ? (recurEventScheduleId || undefined) : undefined,
-          start_time: recurStartTime || undefined,
-          end_time: recurEndTime || undefined,
+          // Per day: each weekday's next night decides its own DST offset.
+          start_time: toGuild(recurStartTime, recurNight(day)),
+          end_time: toGuild(recurEndTime, recurNight(day)),
           reason,
           discord_id: submitTarget?.id,
           display_name: submitTarget?.name,
@@ -705,6 +731,21 @@ export default function LOA() {
                 </button>
               </div>
 
+              {/* Whose clock the start/end boxes are on. Defaults to the
+                  member's own, so nobody converts their evening by hand. */}
+              {loaType !== 'range' && (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <label htmlFor="loa-tz" className="eyebrow text-[10px] text-ash">Times are in</label>
+                  <select id="loa-tz" value={inputTz} onChange={(e) => setInputTz(e.target.value)}
+                    className="bg-hall border border-line rounded-md px-2.5 py-1.5 text-sm text-bone focus:outline-none focus:border-brass">
+                    {tzOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                  {inputTz !== guildTz && (
+                    <span className="text-ash/60 text-xs">(your timezone — converted to {zoneLabel(guildTz) || 'guild time'} for the guild)</span>
+                  )}
+                </div>
+              )}
+
               {loaType === 'event' && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
@@ -741,12 +782,14 @@ export default function LOA() {
                     <input type="time" value={eventStartTime}
                       onChange={(e) => { setEventStartTime(e.target.value); if (!e.target.value) setEventEndTime(''); }}
                       className="w-full bg-hall border border-line rounded-lg px-4 py-2.5 text-bone focus:outline-none focus:border-brass" />
+                    {guildPreview(eventStartTime, eventNight()) && <p className="text-brass/80 text-xs mt-1">{guildPreview(eventStartTime, eventNight())}</p>}
                     <p className="text-ash/50 text-xs mt-1">e.g. you can make the 6pm AB but nothing scheduled after — leave Event blank and set 6:00 PM here.</p>
                   </div>
                   <div>
                     <label className="eyebrow text-[10px] text-ash block mb-2">End time <span className="text-ash/50">(optional — "but I'll be back after this")</span></label>
                     <input type="time" value={eventEndTime} onChange={(e) => setEventEndTime(e.target.value)} disabled={!eventStartTime}
                       className="w-full bg-hall border border-line rounded-lg px-4 py-2.5 text-bone focus:outline-none focus:border-brass disabled:opacity-40" />
+                    {guildPreview(eventEndTime, eventNight()) && <p className="text-brass/80 text-xs mt-1">{guildPreview(eventEndTime, eventNight())}</p>}
                     <p className="text-ash/50 text-xs mt-1">e.g. out 7–8pm, back for anything after — set a start time first.</p>
                   </div>
                 </div>
@@ -798,12 +841,14 @@ export default function LOA() {
                     <input type="time" value={recurStartTime}
                       onChange={(e) => { setRecurStartTime(e.target.value); if (!e.target.value) setRecurEndTime(''); }}
                       className="w-full bg-hall border border-line rounded-lg px-4 py-2.5 text-bone focus:outline-none focus:border-brass" />
+                    {guildPreview(recurStartTime, recurNight()) && <p className="text-brass/80 text-xs mt-1">{guildPreview(recurStartTime, recurNight())}</p>}
                     <p className="text-ash/50 text-xs mt-1">Only events at or after this time will count you absent.</p>
                   </div>
                   <div>
                     <label className="eyebrow text-[10px] text-ash block mb-2">End time <span className="text-ash/50">(optional — "but I'll be back after this")</span></label>
                     <input type="time" value={recurEndTime} onChange={(e) => setRecurEndTime(e.target.value)} disabled={!recurStartTime}
                       className="w-full bg-hall border border-line rounded-lg px-4 py-2.5 text-bone focus:outline-none focus:border-brass disabled:opacity-40" />
+                    {guildPreview(recurEndTime, recurNight()) && <p className="text-brass/80 text-xs mt-1">{guildPreview(recurEndTime, recurNight())}</p>}
                     <p className="text-ash/50 text-xs mt-1">Leave blank to stay out for the rest of the day — set a start time first.</p>
                   </div>
                 </div>

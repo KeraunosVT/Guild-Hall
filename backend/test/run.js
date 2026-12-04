@@ -28,6 +28,8 @@ const SUITES = [
   ['LOA one-offs', 'loaOneOffs.js', false],
   // The signup post's LOA button: file first, withdraw second, no duplicates.
   ['signup LOA button', 'signupLoaButton.js', false],
+  // LOA times typed on a member's own clock, stored on the guild's.
+  ['LOA timezones', 'loaTimezones.js', false],
   // Stubbed data module, so it runs without a database too.
   ['elite timer buttons', 'eliteButtons.js', false],
   // Pure rules — who the pool shows a leader, and availability across timezones.

@@ -54,6 +54,12 @@ const GLOBAL_TABLES = new Set([
   // onboarding.js touch these. See migrations/saas_014.
   'subscriptions',
   'billing_events',
+  // Each member's own timezone, so /loa can read times typed on their clock.
+  // Global because it's a fact about the person, not about any guild — and a
+  // member of two guilds should only have to tell us once. Only ever read or
+  // written for the caller's own Discord id; see backend/memberTimezones.js
+  // and migrations/saas_020.
+  'member_timezones',
 ]);
 
 function tenantDb(supabase, guildId) {

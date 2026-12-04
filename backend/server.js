@@ -34,6 +34,7 @@ const createOnboarding = require('./onboarding');
 const createStaffGuilds = require('./staffGuilds');
 const createIdentities = require('./identities');
 const { mergeByPlayer, matchingSpellings } = createIdentities;
+const createMemberTimezones = require('./memberTimezones');
 const createLoa = require('./loa');
 const createEventSignups = require('./eventSignups');
 const createLateAttendance = require('./lateAttendance');
@@ -130,6 +131,7 @@ const wargameFills = threatBoard
   : null;
 const gearIlvl = supabase ? createGearIlvl(supabase) : null;
 const identities = supabase ? createIdentities(supabase) : null;
+const memberTimezones = supabase ? createMemberTimezones(supabase) : null;
 // identities is built above: LOA display names resolve through it so an
 // entry reads the same on the site, via /loa, and in the Discord post.
 const loa = supabase ? createLoa(supabase, identities) : null;
@@ -447,6 +449,21 @@ app.get('/api/my-profile', async (req, res) => {
   } catch (err) {
     console.error('my-profile error:', err.message);
     res.status(500).json({ error: 'Could not resolve your profile.' });
+  }
+});
+
+// ── MEMBERS AREA: my timezone ────────────────────────────────────────────────
+// The website sends the member's timezone (picked in Settings, else their
+// browser's) so the /loa Discord command can read their times on their own
+// clock without asking — Discord never tells a bot where someone is. Always
+// the caller's own row; there is no member id to pass. Stored once per person,
+// not per guild (memberTimezones.js explains).
+app.put('/api/my-timezone', async (req, res) => {
+  if (!memberTimezones) return res.status(503).json({ error: 'Database not configured.' });
+  try {
+    res.json({ timezone: await memberTimezones.set(req.user.id, req.body?.timezone) });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
