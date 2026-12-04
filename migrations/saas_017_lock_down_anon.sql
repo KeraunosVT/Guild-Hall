@@ -48,6 +48,14 @@
 -- deliberately, with a policy. This makes that an explicit decision.
 --
 -- Run in the Supabase SQL editor as one script. Safe to re-run.
+--
+-- Applied to live 2026-12-03; a read-only catalog check afterwards found RLS
+-- on every table, nothing reachable by anon/authenticated, and every function
+-- callable by service_role.
+
+-- Explicit, so step 5's "nothing applied" holds wherever this is run — not
+-- only where the client happens to wrap a pasted script in one transaction.
+begin;
 
 -- ── 1. RLS on every app table ───────────────────────────────────────────────
 do $$
@@ -142,3 +150,5 @@ begin
   end if;
   raise notice 'saas_017: every table has RLS, anon/authenticated reach nothing, service_role can call everything';
 end $$;
+
+commit;
