@@ -20,7 +20,7 @@ const PRIO_STYLE = {
 };
 
 export default function LootHistory() {
-  const { user, canAny } = useAuth();
+  const { canAny } = useAuth();
   const [catalog, setCatalog] = useState(null);
   const [awards, setAwards] = useState([]);
   const [currencyAwards, setCurrencyAwards] = useState([]);

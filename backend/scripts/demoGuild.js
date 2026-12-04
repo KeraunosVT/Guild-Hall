@@ -140,7 +140,6 @@ async function seed() {
   const G = DRY ? { id: '00000000-0000-0000-0000-000000000000' }
     : (await insert('guilds', guildRow))[0];
   const g = { guild_id: G.id };
-  const nameOf = (m) => m.name;
 
   // ── People ────────────────────────────────────────────────────────────────
   await insert('player_identities', MEMBERS.map((m) => ({

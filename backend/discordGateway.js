@@ -1460,14 +1460,15 @@ let signupSweepTimer = null;
 // Saturday's signup waits on a timer that has only just started; the pass is
 // idempotent, so an extra one is free.
 const AUTO_OPEN_SWEEP_MS = 5 * 60 * 1000;
-let autoOpenTimer = null;
 
 function startSignupSweep() {
   if (signupSweepTimer || !db) return;
   signupSweepTimer = setInterval(() => {
     runSignupSweep().catch((err) => console.error('Signup sweep error:', err.message));
   }, SIGNUP_SWEEP_MS);
-  autoOpenTimer = setInterval(() => {
+  // Never cleared, so the handle isn't kept: signupSweepTimer above is what
+  // stops a second call starting both again.
+  setInterval(() => {
     runAutoOpenSweep().catch((err) => console.error('Recurring signup sweep error:', err.message));
   }, AUTO_OPEN_SWEEP_MS);
   runAutoOpenSweep().catch((err) => console.error('Recurring signup sweep error:', err.message));

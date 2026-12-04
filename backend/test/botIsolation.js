@@ -16,8 +16,6 @@
 // deletes them plus everything they wrote on the way out. Exits non-zero on any
 // failure. No Discord traffic of any kind.
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
-const { createClient } = require('@supabase/supabase-js');
-
 // Same target selection and same safety guard as the other suites: prefer a
 // scratch project, and refuse a database that already holds real guild data.
 const { assertSafeTarget, supabase: s } = require('./lib/harness');
@@ -97,6 +95,11 @@ function makeInteraction({ guildId, command, sub, opts = {}, roles = [], user = 
 }
 
 (async () => {
+  // Before anything is written. Imported for this since the suite was written,
+  // but never called — so with TEST_SUPABASE_URL unset it would have seeded
+  // its fixture guilds straight into the application's own database.
+  await assertSafeTarget();
+
   // ── Two tenants, deliberately similar ─────────────────────────────────────
   const mk = (house, tag, discordId, tz, dayStart) => ({
     house, tag, aliases: [tag], discord_guild_id: discordId, status: 'active',

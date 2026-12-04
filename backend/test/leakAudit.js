@@ -167,8 +167,7 @@ console.log(`3. upserts: ${upserts} with an onConflict target, all include guild
 // first version of this check was anchored to column 0, so it saw the
 // top-level helpers and missed every one nested inside a createX() factory —
 // which is where most of them live.
-const FN = /^([ 	]*)(?:const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(([^)]*)\)\s*=>|(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\))/gm;
-let helpers = 0;
+const FN = /^([ \t]*)(?:const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(([^)]*)\)\s*=>|(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\))/gm;
 for (const f of files) {
   const src = read(f);
   for (const m of src.matchAll(FN)) {
@@ -198,7 +197,6 @@ for (const f of files) {
     // A nested (req, res[, next]) handler legitimately reintroduces req.
     if (/\(\s*req\s*,\s*res\b/.test(body)) continue;
     if (/\breq\b/.test(body)) {
-      helpers++;
       report(`REQ OUT OF SCOPE ${f}:${lineOf(src, m.index)}  ${name}(${params.trim().slice(0, 40)}) uses req — pass the scoped client in instead`);
     }
   }
@@ -218,14 +216,12 @@ const GUILD_SCOPED_ENV = [
   'DISCORD_MEMBER_ROLE_IDS', 'DISCORD_ROSTER_CHANNEL_ID', 'DISCORD_LOA_CHANNEL_ID',
   'DISCORD_ANNOUNCE_CHANNEL_ID',
 ];
-let envReads = 0;
 for (const f of files) {
   const src = read(f);
   src.split('\n').forEach((line, i) => {
     if (/^\s*(\/\/|\*)/.test(line)) return; // comments may still name them
     for (const name of GUILD_SCOPED_ENV) {
       if (line.includes(name)) {
-        envReads++;
         report(`GUILD CONFIG IN ENV ${f}:${i + 1}  reads ${name} — per-guild config belongs on the guilds row`);
       }
     }

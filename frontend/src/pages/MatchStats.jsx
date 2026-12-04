@@ -71,7 +71,7 @@ function useTableSort(rows) {
 }
 
 export default function MatchStats() {
-  const { user, can } = useAuth();
+  const { can } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [matches, setMatches] = useState([]);
   const [selectedMatchId, setSelectedMatchId] = useState(null);

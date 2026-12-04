@@ -96,7 +96,7 @@ const UNRELATED_ROLE = '900000000000000003';
 
   // ── 4. In no server we host ──────────────────────────────────────────────
   console.log('\n4. in no server this hall serves');
-  r = await login({ user, guilds: { 999999999999999999: [MEMBER_ROLE] } });
+  r = await login({ user, guilds: { '999999999999999999': [MEMBER_ROLE] } });
   check('refused', !r.session);
   check('told they are not a member', r.reason === 'not_member', r.reason || '');
 

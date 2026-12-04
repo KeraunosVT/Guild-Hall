@@ -138,7 +138,7 @@ function RoleGroups({ going, canRemove, onRemove }) {
 }
 
 export default function Signups() {
-  const { user, can } = useAuth();
+  const { can } = useAuth();
   const officer = can('attendance');
 
   const [signups, setSignups] = useState([]);

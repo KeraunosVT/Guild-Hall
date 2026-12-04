@@ -12,7 +12,7 @@ import Toast from '../components/ui/Toast';
 const NEW = '__new__';
 
 export default function Names() {
-  const { user, can } = useAuth();
+  const { can } = useAuth();
   const [unmapped, setUnmapped] = useState([]);
   const [identities, setIdentities] = useState([]);
   const [members, setMembers] = useState([]);
@@ -46,6 +46,16 @@ export default function Names() {
   };
 
   useEffect(() => { load(); }, []);
+
+  // Above the gate below, not after it: a hook after an early return runs on
+  // some renders and not others, and React fails the render the first time
+  // the count changes.
+  const linkedDiscordIds = useMemo(() => new Set(identities.map((i) => i.discord_id).filter(Boolean)), [identities]);
+
+  const sortedIdentities = useMemo(
+    () => [...identities].sort((a, b) => (a.display_name || '').localeCompare(b.display_name || '')),
+    [identities]
+  );
 
   if (!can('names')) {
     return <RestrictedGate />;
@@ -147,13 +157,6 @@ export default function Names() {
       setAddingPlayer(false);
     }
   };
-
-  const linkedDiscordIds = useMemo(() => new Set(identities.map((i) => i.discord_id).filter(Boolean)), [identities]);
-
-  const sortedIdentities = useMemo(
-    () => [...identities].sort((a, b) => (a.display_name || '').localeCompare(b.display_name || '')),
-    [identities]
-  );
 
   return (
     <PageShell>
