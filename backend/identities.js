@@ -45,6 +45,49 @@ function buildSnapshot(rows) {
 
 const EMPTY = buildSnapshot([]);
 
+// ── ONE PLAYER, MANY SPELLINGS ──────────────────────────────────────────────
+// The scoreboard is read by OCR, so one member reaches player_match_stats as
+// `Vex`, `VEX` and a misread `Vcx`. Everything that turns those rows into a
+// person has to fold them the SAME way — norm() above, trimmed and
+// case-folded — or two pages disagree about one player. Gear Gap learned this
+// the expensive way: SQL matched case-sensitively while this file didn't, and
+// one member forked into two Roster rows that the Names page couldn't fix.
+// Here SQL never resolves names at all; these two do it, in one place.
+
+const STAT_FIELDS = ['kills', 'assists', 'damage_dealt', 'damage_taken', 'healing'];
+
+// Sum stat rows into one row per player. `rows` may be raw match rows (one
+// match each) or get_player_stats rows (carrying their own `matches`); a
+// mapped spelling folds into its member's display name, an unmapped one stays
+// as printed — there is no member yet to fold it into.
+function mergeByPlayer(rows, snapshot) {
+  const agg = new Map();
+  for (const r of rows || []) {
+    const name = snapshot.resolveName(r.player_name);
+    let a = agg.get(name);
+    if (!a) {
+      a = { player_name: name, matches: 0 };
+      for (const f of STAT_FIELDS) a[f] = 0;
+      agg.set(name, a);
+    }
+    a.matches += r.matches === undefined ? 1 : Number(r.matches) || 0;
+    for (const f of STAT_FIELDS) a[f] += Number(r[f]) || 0;
+  }
+  return [...agg.values()];
+}
+
+// The spellings in `seen` (names as printed on the scoreboard) that match any
+// of `names` under norm(), plus `names` themselves. For exact-match filters
+// like .in('player_name', …): an identity stores the spellings someone typed
+// into the Names page, not every case the OCR has since produced, so filtering
+// on those alone drops rows the Roster already counts as theirs.
+function matchingSpellings(seen, names) {
+  const wanted = new Set((names || []).map(norm));
+  const out = new Set((names || []).filter(Boolean));
+  for (const s of seen || []) if (s && wanted.has(norm(s))) out.add(s);
+  return [...out];
+}
+
 module.exports = function createIdentities(supabase) {
   // ONE ENTRY PER GUILD. This was a single snapshot shared by the whole
   // process, which in a multi-tenant deployment is a data leak rather than a
@@ -108,3 +151,9 @@ module.exports = function createIdentities(supabase) {
     },
   };
 };
+
+// Pure helpers, usable without a client (and by the tests).
+module.exports.norm = norm;
+module.exports.buildSnapshot = buildSnapshot;
+module.exports.mergeByPlayer = mergeByPlayer;
+module.exports.matchingSpellings = matchingSpellings;

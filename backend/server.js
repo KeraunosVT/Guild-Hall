@@ -32,6 +32,7 @@ const createBilling = require('./billing');
 const createOnboarding = require('./onboarding');
 const createStaffGuilds = require('./staffGuilds');
 const createIdentities = require('./identities');
+const { mergeByPlayer, matchingSpellings } = createIdentities;
 const createLoa = require('./loa');
 const createEventSignups = require('./eventSignups');
 const createLateAttendance = require('./lateAttendance');
@@ -453,9 +454,12 @@ app.get('/api/my-profile', async (req, res) => {
     // Every alias counts towards "do they have a record" — a player who only
     // ever appeared under an old in-game name still has one.
     const identity = ids.identityForName(name);
-    const names = identity
+    const typed = identity
       ? [identity.display_name, ...(Array.isArray(identity.ingame_names) ? identity.ingame_names : [])].filter(Boolean)
       : [name];
+    // Every case the scoreboard has for those names, not just the typed ones —
+    // the profile this links to counts them, so "has a record" must too.
+    const names = await scoreboardSpellings(dbFor(req), req.guild, typed);
     const { count } = await dbFor(req).from('player_match_stats')
       .select('*', { count: 'exact', head: true })
       .in('player_name', names)
@@ -1220,27 +1224,21 @@ app.get('/api/players', async (req, res) => {
         .in('guild_name', guildNames)
         .order('id'), { label: 'player_match_stats' });
 
-      const agg = {};
-      rows.forEach((r) => {
-        const resolved = ids.resolveName(r.player_name);
-        if (!agg[resolved]) agg[resolved] = { player_name: resolved, matches: 0, kills: 0, assists: 0, damage_dealt: 0, damage_taken: 0, healing: 0 };
-        agg[resolved].matches++;
-        agg[resolved].kills += Number(r.kills) || 0;
-        agg[resolved].assists += Number(r.assists) || 0;
-        agg[resolved].damage_dealt += Number(r.damage_dealt) || 0;
-        agg[resolved].damage_taken += Number(r.damage_taken) || 0;
-        agg[resolved].healing += Number(r.healing) || 0;
-      });
-      data = Object.values(agg);
+      data = mergeByPlayer(rows, ids);
     } else {
       // Guild scoping is passed in rather than living inside the SQL function,
       // so the same function definition works for any guild's deployment.
       // An RPC's result is capped like any select: one row per scoreboard
       // spelling, which OCR misreads keep adding to. Grouped by player_name in
       // SQL, so that column is unique and safe to page on.
-      data = await fetchAll(() => dbFor(req)
+      const perSpelling = await fetchAll(() => dbFor(req)
         .rpc('get_player_stats', { p_guild_names: aliasesOf(req.guild) })
         .order('player_name'), { label: 'player stats' });
+      // get_player_stats groups by the name as printed on the scoreboard, so a
+      // member read as `Vex`, `VEX` and a misread `Vcx` came back as three
+      // partial rows here while "last N" showed one. Folded through the same
+      // identities lookup as that branch, so both toggles agree.
+      data = mergeByPlayer(perSpelling, ids);
     }
 
     // Primary class per player, for the Roster page's Melee/Range/Kill
@@ -1375,7 +1373,10 @@ app.get('/api/player/:name', async (req, res) => {
     }
     const gearEntry = discordId && gearIlvl ? await gearIlvl.forMember(req.guildId, discordId) : null;
 
-    // Pull every match row for those names (our guild only).
+    // Pull every match row for those names (our guild only), in every case the
+    // scoreboard printed them — the Roster counts a `VEX` row as this member's,
+    // so the profile must too or the two disagree about the same player.
+    names = await scoreboardSpellings(dbFor(req), req.guild, names);
     const guildNames = aliasesOf(req.guild);
     // Paged: a regular's whole match history passes 1,000 rows, and a capped
     // read here is a profile whose totals stop growing.
@@ -1695,6 +1696,20 @@ app.get('/api/match/:id', async (req, res) => {
     res.status(500).json({ error: 'Failed to load match details' });
   }
 });
+
+// Every spelling of `names` this guild's scoreboard actually carries, matched
+// the way identities.js matches. An identity lists the names someone typed on
+// the Names page; the Roster resolves scoreboard rows to it case-insensitively,
+// so a profile that filtered on the typed spellings alone showed fewer matches
+// than the Roster counted for the same member. get_guild_player_counts is one
+// row per spelling, so this is a small read next to the history it unlocks.
+// Takes the guild-scoped client: there is no request in scope here.
+async function scoreboardSpellings(db, guild, names) {
+  const seen = await fetchAll(() => db
+    .rpc('get_guild_player_counts', { p_guild_names: aliasesOf(guild) })
+    .order('player_name'), { label: 'scoreboard names' });
+  return matchingSpellings(seen.map((r) => r.player_name), names);
+}
 
 // Every matching row from a table, for one guild's names. `matchIds` is
 // optional — pass null to skip that filter entirely (an all-time query) rather

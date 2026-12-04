@@ -13,6 +13,8 @@ const SUITES = [
   ['leak audit (static)', 'leakAudit.js', false],
   // Reading past PostgREST's row cap, against a fake table with a fake cap.
   ['paged reads', 'pagedRead.js', false],
+  // One member, many scoreboard spellings: Roster, profile and Names agree.
+  ['name matching', 'nameMatching.js', false],
   // Stubbed data module, so it runs without a database too.
   ['elite timer buttons', 'eliteButtons.js', false],
   // Pure rules — who the pool shows a leader, and availability across timezones.
