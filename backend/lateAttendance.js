@@ -21,6 +21,7 @@
 // Re-checked server-side on every write: a button being visible is not a check.
 const crypto = require('crypto');
 const { tenantDb } = require('./tenantDb');
+const { fetchAll } = require('./pagedRead');
 
 // The one number this module is about. Exported so the route, the Discord
 // command and the tests all quote the same window rather than three copies.
@@ -197,13 +198,21 @@ module.exports = function createLateAttendance(supabase, identities) {
     // The officer queue. Names re-resolved through player_identities so a
     // request filed months ago shows who that member is called today.
     async list(guild, { status = 'pending', eventId = null } = {}) {
-      let q = dbFor(guild).from('late_attendance_requests').select('*')
-        .order('requested_at', { ascending: false });
-      if (status && status !== 'all') q = q.eq('status', status);
-      if (eventId) q = q.eq('event_id', eventId);
-      const { data, error } = await q;
-      if (error) { console.error('lateAttendance.list error:', error.message); throw httpError(500, 'Failed to load late requests.'); }
-      const rows = data || [];
+      // Paged: 'all' and 'denied' are every request the guild has ever had,
+      // and denials are kept on purpose rather than pruned.
+      let rows;
+      try {
+        rows = await fetchAll(() => {
+          let q = dbFor(guild).from('late_attendance_requests').select('*')
+            .order('requested_at', { ascending: false }).order('id');
+          if (status && status !== 'all') q = q.eq('status', status);
+          if (eventId) q = q.eq('event_id', eventId);
+          return q;
+        }, { label: 'late_attendance_requests' });
+      } catch (err) {
+        console.error('lateAttendance.list error:', err.message);
+        throw httpError(500, 'Failed to load late requests.');
+      }
       if (!rows.length) return [];
 
       const eventIds = [...new Set(rows.map((r) => r.event_id))];

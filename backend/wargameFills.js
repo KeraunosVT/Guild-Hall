@@ -29,6 +29,7 @@
 const express = require('express');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const { tenantDb } = require('./tenantDb');
+const { fetchAll } = require('./pagedRead');
 const sites = require('./sites');
 
 const ROLES = ['Tank', 'DPS', 'Healer'];
@@ -347,17 +348,10 @@ module.exports = function createWargameFills(supabase, {
   // Every row of a query, a page at a time. PostgREST caps a single response
   // (1000 rows on Supabase by default) and says nothing when it does — a pool
   // read with .limit(2000) would silently stop at the thousandth player. The
-  // query passed in must be ordered, or pages can overlap and skip rows.
-  async function readAll(make, pageSize = 1000, cap = 50000) {
-    const out = [];
-    for (let from = 0; from < cap; from += pageSize) {
-      const { data, error } = await make().range(from, from + pageSize - 1);
-      if (error) throw new Error(error.message);
-      out.push(...(data || []));
-      if (!data || data.length < pageSize) break;
-    }
-    return out;
-  }
+  // query passed in must be ordered by something unique, or pages can overlap
+  // and skip rows. This used to stop on the first short page, which truncates
+  // on any project whose cap is below 1,000; pagedRead.js explains.
+  const readAll = (make) => fetchAll(make, { label: 'fill pool rows' });
 
   // A profile as its owner sees it: everything except which staff member
   // paused it. The reason is theirs to read; the name is not.

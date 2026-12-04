@@ -7,6 +7,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // isn't silently stuck on US Eastern. Fallbacks keep an older guild.json
 // (without these keys) working unchanged.
 const { tenantDb } = require('./tenantDb');
+const { fetchAll } = require('./pagedRead');
 
 // DEFAULTS ONLY. In multi-tenant mode timezone and day_start come from the
 // guilds row and are passed in per call; shared/guild.json is the template a
@@ -243,16 +244,22 @@ module.exports = function createLoa(supabase, identities = null) {
       if (!isValidDate(date)) throw httpError(400, 'Date must be in YYYY-MM-DD format.');
       const db = tenantDb(supabase, guild.id);
       const dow = dayOfWeek(date);
-      const [{ data, error }, eventRow] = await Promise.all([
-        db.from('loa_entries').select(
-          'discord_id, display_name, type, event_date, event_schedule_id, start_date, end_date, day_of_week, start_time, end_time, reason',
-        ),
-        eventScheduleId
-          ? db.from('event_schedule').select('event_time').eq('id', eventScheduleId).single().then((r) => r.data)
-          : Promise.resolve(null),
-      ]);
-      if (error) {
-        console.error('loa.unavailableOn error:', error.message);
+      // Every LOA the guild has ever filed, paged. Nothing prunes old entries,
+      // and recurring ones stay in force for good, so this table only grows —
+      // capped at 1,000 rows, whoever filed after the cutoff would simply be
+      // missing from the party builder's "out tonight" list.
+      let data, eventRow;
+      try {
+        [data, eventRow] = await Promise.all([
+          fetchAll(() => db.from('loa_entries').select(
+            'discord_id, display_name, type, event_date, event_schedule_id, start_date, end_date, day_of_week, start_time, end_time, reason',
+          ).order('id'), { label: 'loa_entries' }),
+          eventScheduleId
+            ? db.from('event_schedule').select('event_time').eq('id', eventScheduleId).single().then((r) => r.data)
+            : Promise.resolve(null),
+        ]);
+      } catch (err) {
+        console.error('loa.unavailableOn error:', err.message);
         throw httpError(500, 'Failed to load LOAs.');
       }
       const eventTime = eventRow?.event_time || null;
@@ -422,10 +429,14 @@ module.exports = function createLoa(supabase, identities = null) {
     },
 
     async all(guild, isAdmin) {
-      const { data, error } = await tenantDb(supabase, guild.id)
-        .from('loa_entries').select('*').order('created_at', { ascending: false });
-      if (error) throw httpError(500, 'Failed to load LOAs.');
-      return withNames(guild, (data || []).map((e) => {
+      let data;
+      try {
+        data = await fetchAll(() => tenantDb(supabase, guild.id)
+          .from('loa_entries').select('*').order('created_at', { ascending: false }).order('id'), { label: 'loa_entries' });
+      } catch (err) {
+        throw httpError(500, 'Failed to load LOAs.');
+      }
+      return withNames(guild, data.map((e) => {
         const out = { ...e };
         if (!isAdmin) delete out.reason;
         return out;

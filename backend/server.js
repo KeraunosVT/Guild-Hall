@@ -18,6 +18,7 @@ const {
 const { listMembers, listRoles } = require('./discord');
 const createGuildContext = require('./guildContext');
 const { tenantDb } = require('./tenantDb');
+const { fetchAll } = require('./pagedRead');
 const SHARDS = require('../shared/shards.json');
 const BOSS_WEAPONS = require('../shared/archbossWeapons.json');
 const BUILDS = ['PvP', 'PvE'];
@@ -682,11 +683,16 @@ app.get('/api/elite-timers', async (req, res) => {
 // Per-map win/loss record, for the War Record page.
 app.get('/api/maps/stats', async (req, res) => {
   if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
-  const { data, error } = await dbFor(req).from('wargame_matches').select('map, result').not('map', 'is', null);
-  if (error) return res.status(500).json({ error: 'Failed to load map stats.' });
+  let data;
+  try {
+    data = await fetchAll(() => dbFor(req).from('wargame_matches').select('map, result')
+      .not('map', 'is', null).order('id'), { label: 'wargame_matches' });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to load map stats.' });
+  }
 
   const byMap = {};
-  (data || []).forEach((m) => {
+  data.forEach((m) => {
     const key = m.map;
     if (!key) return;
     const s = (byMap[key] ||= { map: key, played: 0, wins: 0, losses: 0, draws: 0 });
@@ -1205,15 +1211,17 @@ app.get('/api/players', async (req, res) => {
       if (matchIds.length === 0) return res.json({ players: [] });
 
       const guildNames = aliasesOf(req.guild);
-      const { data: rows, error: rErr } = await dbFor(req)
+      // Paged: up to 500 matches at ~30 of our players each. Unpaged, "last N"
+      // stopped counting after about 33 matches and every total came up short.
+      const rows = await fetchAll(() => dbFor(req)
         .from('player_match_stats')
         .select('player_name, kills, assists, damage_dealt, damage_taken, healing')
         .in('match_id', matchIds)
-        .in('guild_name', guildNames);
-      if (rErr) throw rErr;
+        .in('guild_name', guildNames)
+        .order('id'), { label: 'player_match_stats' });
 
       const agg = {};
-      (rows || []).forEach((r) => {
+      rows.forEach((r) => {
         const resolved = ids.resolveName(r.player_name);
         if (!agg[resolved]) agg[resolved] = { player_name: resolved, matches: 0, kills: 0, assists: 0, damage_dealt: 0, damage_taken: 0, healing: 0 };
         agg[resolved].matches++;
@@ -1227,9 +1235,12 @@ app.get('/api/players', async (req, res) => {
     } else {
       // Guild scoping is passed in rather than living inside the SQL function,
       // so the same function definition works for any guild's deployment.
-      const result = await dbFor(req).rpc('get_player_stats', { p_guild_names: aliasesOf(req.guild) });
-      if (result.error) throw result.error;
-      data = result.data;
+      // An RPC's result is capped like any select: one row per scoreboard
+      // spelling, which OCR misreads keep adding to. Grouped by player_name in
+      // SQL, so that column is unique and safe to page on.
+      data = await fetchAll(() => dbFor(req)
+        .rpc('get_player_stats', { p_guild_names: aliasesOf(req.guild) })
+        .order('player_name'), { label: 'player stats' });
     }
 
     // Primary class per player, for the Roster page's Melee/Range/Kill
@@ -1276,12 +1287,14 @@ app.get('/api/players', async (req, res) => {
 // Takes the guild-scoped client: this lives at module level, so there is no
 // request in scope to derive one from.
 async function playerAttendance(db, discordId) {
-  const [{ data: mine }, { data: allEvents }] = await Promise.all([
-    db.from('event_attendance').select('event_id').eq('discord_id', discordId),
-    db.from('events').select('id, title, event_date').order('event_date', { ascending: false }),
+  // Both paged: the guild's whole event history, and this member's share of it.
+  const [mine, events] = await Promise.all([
+    fetchAll(() => db.from('event_attendance').select('event_id')
+      .eq('discord_id', discordId).order('id'), { label: 'event_attendance' }),
+    fetchAll(() => db.from('events').select('id, title, event_date')
+      .order('event_date', { ascending: false }).order('id'), { label: 'events' }),
   ]);
-  const attendedIds = new Set((mine || []).map((a) => a.event_id));
-  const events = allEvents || [];
+  const attendedIds = new Set(mine.map((a) => a.event_id));
   if (events.length === 0) return { attended: 0, eligible: 0, rate: null, since: null, recent: [] };
 
   const attendedEvents = events.filter((e) => attendedIds.has(e.id));
@@ -1364,7 +1377,9 @@ app.get('/api/player/:name', async (req, res) => {
 
     // Pull every match row for those names (our guild only).
     const guildNames = aliasesOf(req.guild);
-    const { data: rows, error: rErr } = await dbFor(req)
+    // Paged: a regular's whole match history passes 1,000 rows, and a capped
+    // read here is a profile whose totals stop growing.
+    const rows = await fetchAll(() => dbFor(req)
       .from('player_match_stats')
       // Explicit constraint name, not just "!inner" — player_match_stats has
       // picked up a second (oddly-named, likely stale) foreign key to
@@ -1373,9 +1388,9 @@ app.get('/api/player/:name', async (req, res) => {
       // was found" on a bare wargame_matches!inner(...).
       .select('*, wargame_matches!player_match_stats_match_id_fkey(id, title, match_date)')
       .in('player_name', names)
-      .in('guild_name', guildNames);
-    if (rErr) throw rErr;
-    if (!rows || rows.length === 0) return res.status(404).json({ error: 'Player not found.' });
+      .in('guild_name', guildNames)
+      .order('id'), { label: 'player_match_stats' });
+    if (rows.length === 0) return res.status(404).json({ error: 'Player not found.' });
 
     // Aggregate totals.
     let kills = 0, assists = 0, damage_dealt = 0, damage_taken = 0, healing = 0;
@@ -1525,16 +1540,17 @@ app.get('/api/matches/recent', async (req, res) => {
     // Scoped as well as filtered by match id: the ids come from this guild's
     // own matches above, but a stray id would otherwise pull another tenant's
     // player rows straight through.
-    const { data: allPlayers, error: pError } = await dbFor(req)
+    // Paged: both teams' rows, ~60 a match, so the 500-match ceiling is far
+    // past the row cap.
+    const allPlayers = await fetchAll(() => dbFor(req)
       .from('player_match_stats')
       .select('match_id, guild_name, team_color, kills, damage_dealt, healing')
-      .in('match_id', matchIds);
-
-    if (pError) throw pError;
+      .in('match_id', matchIds)
+      .order('id'), { label: 'player_match_stats' });
 
     // Group player rows by match_id in memory
     const playersByMatch = {};
-    (allPlayers || []).forEach(p => {
+    allPlayers.forEach(p => {
       (playersByMatch[p.match_id] ||= []).push(p);
     });
 
@@ -1680,27 +1696,23 @@ app.get('/api/match/:id', async (req, res) => {
   }
 });
 
-// Fetches every matching row from a table, paging past PostgREST's 1,000-row
-// default cap via .range() instead of trusting a single .select() to return
-// everything. `matchIds` is optional — pass null to skip that filter entirely
-// (an all-time query) rather than scoping to a specific set of matches.
+// Every matching row from a table, for one guild's names. `matchIds` is
+// optional — pass null to skip that filter entirely (an all-time query) rather
+// than scoping to a specific set of matches.
 // Takes the guild-scoped client (tenantDb), not the bare one: every page of
 // this pagination has to carry the guild filter, or a large result set leaks
 // other tenants' rows from page two onward.
-async function fetchAllRows(db, table, columns, guildNames, matchIds) {
-  const PAGE_SIZE = 1000;
-  const all = [];
-  let from = 0;
-  for (;;) {
+//
+// A thin wrapper over pagedRead's fetchAll, kept for its call site's
+// signature. It used to hand-roll the loop, with no ordering — so pages could
+// overlap and skip rows — and stopping on a short page, which truncates on any
+// project whose max-rows is below the page size.
+function fetchAllRows(db, table, columns, guildNames, matchIds) {
+  return fetchAll(() => {
     let q = db.from(table).select(columns).in('guild_name', guildNames);
     if (matchIds) q = q.in('match_id', matchIds);
-    const { data, error } = await q.range(from, from + PAGE_SIZE - 1);
-    if (error) throw error;
-    all.push(...(data || []));
-    if (!data || data.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
-  }
-  return all;
+    return q.order('id');
+  }, { label: table });
 }
 
 // Backend Class Helper

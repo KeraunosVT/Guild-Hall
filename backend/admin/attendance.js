@@ -1,6 +1,7 @@
 // backend/admin/attendance.js — logging a night from a voice channel, the
 // night's own page, late-attendance decisions, and attendance rates.
 const crypto = require('crypto');
+const { fetchAll } = require('../pagedRead');
 
 module.exports = function registerAttendance(router, ctx) {
   const {
@@ -38,17 +39,27 @@ module.exports = function registerAttendance(router, ctx) {
     if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
     const { window, since } = attendanceWindow(req);
 
-    let q = dbFor(req)
-      .from('events').select('id, title, event_date, created_at, roster_id')
-      .order('event_date', { ascending: false });
-    // An undated event has no night to place in a window, so it only appears
-    // under "all" — silently dropping it from every filtered view would make it
-    // look deleted.
-    if (since) q = q.gte('event_date', since);
-    const { data, error } = await q;
-    if (error) return res.status(500).json({ error: 'Failed to load events.' });
+    // Every read here is paged: one attendance row per member per night passes
+    // PostgREST's 1,000-row cap within weeks, and a capped read doesn't fail —
+    // it just undercounts the attendees column.
+    let data;
+    try {
+      data = await fetchAll(() => {
+        let q = dbFor(req)
+          .from('events').select('id, title, event_date, created_at, roster_id')
+          .order('event_date', { ascending: false }).order('id');
+        // An undated event has no night to place in a window, so it only appears
+        // under "all" — silently dropping it from every filtered view would make
+        // it look deleted.
+        if (since) q = q.gte('event_date', since);
+        return q;
+      }, { label: 'events' });
+    } catch (err) {
+      console.error('Events list error:', err.message);
+      return res.status(500).json({ error: 'Failed to load events.' });
+    }
 
-    const eventIds = (data || []).map((e) => e.id);
+    const eventIds = data.map((e) => e.id);
     let countMap = {};
     let withParty = new Set();
     if (eventIds.length > 0) {
@@ -57,18 +68,26 @@ module.exports = function registerAttendance(router, ctx) {
       // returns nothing but ids. Asked of party_layout rather than roster_id
       // because deleting a saved roster nulls the breadcrumb while leaving the
       // frozen copy intact, and the event does still have its party.
-      const [{ data: att }, { data: parties }] = await Promise.all([
-        dbFor(req).from('event_attendance').select('event_id').in('event_id', eventIds),
-        dbFor(req).from('events').select('id').in('id', eventIds).not('party_layout', 'is', null),
-      ]);
-      (att || []).forEach((a) => { countMap[a.event_id] = (countMap[a.event_id] || 0) + 1; });
-      withParty = new Set((parties || []).map((p) => String(p.id)));
+      let att, parties;
+      try {
+        [att, parties] = await Promise.all([
+          fetchAll(() => dbFor(req).from('event_attendance').select('event_id')
+            .in('event_id', eventIds).order('id'), { label: 'event_attendance' }),
+          fetchAll(() => dbFor(req).from('events').select('id')
+            .in('id', eventIds).not('party_layout', 'is', null).order('id'), { label: 'events' }),
+        ]);
+      } catch (err) {
+        console.error('Events list counts error:', err.message);
+        return res.status(500).json({ error: 'Failed to load events.' });
+      }
+      att.forEach((a) => { countMap[a.event_id] = (countMap[a.event_id] || 0) + 1; });
+      withParty = new Set(parties.map((p) => String(p.id)));
     }
 
     res.json({
       window,
       since,
-      events: (data || []).map((e) => ({ ...e, has_party: withParty.has(String(e.id)), attendees: countMap[e.id] || 0 })),
+      events: data.map((e) => ({ ...e, has_party: withParty.has(String(e.id)), attendees: countMap[e.id] || 0 })),
     });
   });
 
@@ -201,10 +220,15 @@ module.exports = function registerAttendance(router, ctx) {
     if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
     const ids = await identities.load(req.guildId);
 
-    const { data: rows, error: rErr } = await dbFor(req).from('event_attendance').select('id, discord_id, display_name');
-    if (rErr) return res.status(500).json({ error: 'Failed to load attendance records.' });
+    let rows;
+    try {
+      rows = await fetchAll(() => dbFor(req).from('event_attendance')
+        .select('id, discord_id, display_name').order('id'), { label: 'event_attendance' });
+    } catch (err) {
+      return res.status(500).json({ error: 'Failed to load attendance records.' });
+    }
 
-    const toFix = (rows || []).filter((r) => {
+    const toFix = rows.filter((r) => {
       const mapped = ids.displayNameFor(r.discord_id);
       return mapped && mapped !== r.display_name;
     });
@@ -214,30 +238,34 @@ module.exports = function registerAttendance(router, ctx) {
     const failed = results.filter((r) => r.error).length;
     if (failed > 0) console.error(`Attendance backfill: ${failed} row(s) failed to update.`);
 
-    res.json({ checked: (rows || []).length, updated: toFix.length - failed });
+    res.json({ checked: rows.length, updated: toFix.length - failed });
   });
 
   router.get('/attendance-stats', async (req, res) => {
     if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
     const { window, since } = attendanceWindow(req);
     try {
-      let eq = dbFor(req).from('events').select('id');
-      if (since) eq = eq.gte('event_date', since);
-      const { data: evts, error: eErr } = await eq;
-      if (eErr) throw eErr;
-      const totalEvents = (evts || []).length;
+      const evts = await fetchAll(() => {
+        let eq = dbFor(req).from('events').select('id').order('id');
+        if (since) eq = eq.gte('event_date', since);
+        return eq;
+      }, { label: 'events' });
+      const totalEvents = evts.length;
       if (totalEvents === 0) return res.json({ window, since, totalEvents: 0, members: [] });
 
       // Both halves narrowed by the same window, always. Filtering the
       // denominator without filtering the numerator is how a member ends up
-      // with a 300% attendance rate for the last week.
-      let aq = dbFor(req).from('event_attendance').select('discord_id, display_name');
-      if (since) aq = aq.in('event_id', evts.map((e) => e.id));
-      const { data: att, error: aErr } = await aq;
-      if (aErr) throw aErr;
+      // with a 300% attendance rate for the last week. Paged for the same
+      // reason: a numerator cut off at 1,000 rows is a rate that quietly
+      // understates everyone once the guild has a few weeks of history.
+      const att = await fetchAll(() => {
+        let aq = dbFor(req).from('event_attendance').select('discord_id, display_name').order('id');
+        if (since) aq = aq.in('event_id', evts.map((e) => e.id));
+        return aq;
+      }, { label: 'event_attendance' });
 
       const map = {};
-      (att || []).forEach((a) => {
+      att.forEach((a) => {
         if (!map[a.discord_id]) map[a.discord_id] = { discord_id: a.discord_id, display_name: a.display_name, attended: 0 };
         map[a.discord_id].attended++;
         if (a.display_name) map[a.discord_id].display_name = a.display_name;

@@ -2,6 +2,7 @@
 // requests (which pay into that ledger), and market prices for pricing them.
 const crypto = require('crypto');
 const perms = require('../permissions');
+const { fetchAll } = require('../pagedRead');
 const SHARDS = require('../../shared/shards.json');
 
 module.exports = function registerLootCurrency(router, ctx) {
@@ -18,12 +19,19 @@ module.exports = function registerLootCurrency(router, ctx) {
 
   router.get('/currency-awards', async (req, res) => {
     if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
-    const [{ data, error }, ids] = await Promise.all([
-      dbFor(req).from('currency_awards').select('*').order('awarded_at', { ascending: false }),
-      identities.load(req.guildId),
-    ]);
-    if (error) return res.status(500).json({ error: 'Failed to load currency grants.' });
-    const awards = (data || []).map((a) => ({
+    // Paged: the ledger's totals are sums over every grant, so a capped read
+    // is a balance that silently stops growing.
+    let data, ids;
+    try {
+      [data, ids] = await Promise.all([
+        fetchAll(() => dbFor(req).from('currency_awards').select('*')
+          .order('awarded_at', { ascending: false }).order('id'), { label: 'currency_awards' }),
+        identities.load(req.guildId),
+      ]);
+    } catch (err) {
+      return res.status(500).json({ error: 'Failed to load currency grants.' });
+    }
+    const awards = data.map((a) => ({
       ...a,
       display_name: ids.displayNameFor(a.discord_id, a.display_name),
     }));
@@ -122,13 +130,18 @@ module.exports = function registerLootCurrency(router, ctx) {
 
   router.get('/lucent-requests', async (req, res) => {
     if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
-    const [{ data, error }, ids] = await Promise.all([
-      dbFor(req).from('lucent_requests').select('*').order('requested_at', { ascending: false }),
-      identities.load(req.guildId),
-    ]);
-    if (error) return res.status(500).json({ error: 'Failed to load Lucent requests.' });
+    let data, ids;
+    try {
+      [data, ids] = await Promise.all([
+        fetchAll(() => dbFor(req).from('lucent_requests').select('*')
+          .order('requested_at', { ascending: false }).order('id'), { label: 'lucent_requests' }),
+        identities.load(req.guildId),
+      ]);
+    } catch (err) {
+      return res.status(500).json({ error: 'Failed to load Lucent requests.' });
+    }
     res.json({
-      requests: (data || []).map((r) => ({
+      requests: data.map((r) => ({
         ...r,
         display_name: ids.displayNameFor(r.discord_id, r.display_name),
       })),

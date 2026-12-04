@@ -2,6 +2,7 @@
 const crypto = require('crypto');
 const Papa = require('papaparse');
 const { listMembers } = require('../discord');
+const { fetchAll } = require('../pagedRead');
 const { norm, upload, clean } = require('./helpers');
 
 module.exports = function registerLoot(router, ctx) {
@@ -10,12 +11,19 @@ module.exports = function registerLoot(router, ctx) {
   // ── Loot council: awards ────────────────────────────────────────────────────
   router.get('/loot/awards', async (req, res) => {
     if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
-    const [{ data, error }, ids] = await Promise.all([
-      dbFor(req).from('loot_awards').select('*').order('awarded_at', { ascending: false }),
-      identities.load(req.guildId),
-    ]);
-    if (error) return res.status(500).json({ error: 'Failed to load awards.' });
-    const awards = (data || []).map((a) => ({
+    // Paged: the whole award history, which Loot Council reads to decide who
+    // has had what — an award past the row cap would simply never have happened.
+    let data, ids;
+    try {
+      [data, ids] = await Promise.all([
+        fetchAll(() => dbFor(req).from('loot_awards').select('*')
+          .order('awarded_at', { ascending: false }).order('id'), { label: 'loot_awards' }),
+        identities.load(req.guildId),
+      ]);
+    } catch (err) {
+      return res.status(500).json({ error: 'Failed to load awards.' });
+    }
+    const awards = data.map((a) => ({
       ...a,
       display_name: ids.displayNameFor(a.discord_id, a.display_name),
     }));

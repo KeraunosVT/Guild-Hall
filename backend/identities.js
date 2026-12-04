@@ -11,6 +11,7 @@
 // whatever the caller already had, instead of 500ing the page.
 
 const { tenantDb } = require('./tenantDb');
+const { fetchAll } = require('./pagedRead');
 
 const CACHE_TTL_MS = (parseInt(process.env.IDENTITY_CACHE_SECONDS, 10) || 30) * 1000;
 
@@ -59,11 +60,14 @@ module.exports = function createIdentities(supabase) {
   };
 
   async function fetchSnapshot(guildId) {
-    const { data, error } = await tenantDb(supabase, guildId)
+    // Paged: every name lookup in the app goes through this snapshot, and an
+    // identity past the row cap would quietly stop resolving — its matches
+    // falling back to Unmapped and its member to a bare in-game name.
+    const data = await fetchAll(() => tenantDb(supabase, guildId)
       .from('player_identities')
-      .select('id, display_name, ingame_names, discord_id');
-    if (error) throw new Error(error.message);
-    return buildSnapshot(data || []);
+      .select('id, display_name, ingame_names, discord_id')
+      .order('id'), { label: 'player_identities' });
+    return buildSnapshot(data);
   }
 
   return {

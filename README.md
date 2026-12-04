@@ -92,6 +92,14 @@ The suites run cheapest first, stopping at the first failure. The first is stati
 
 Set `TEST_SUPABASE_URL` / `TEST_SUPABASE_SERVICE_KEY` to point the database-backed suites at a scratch project. The harness refuses to run against a database that already holds real guild data.
 
+### Reading a table that grows
+
+Use [`fetchAll`](backend/pagedRead.js) for any read of a table with no natural bound — attendance, LOAs, awards, match rows — and for set-returning RPCs too. PostgREST caps a response at `max-rows` (1,000 by default) and returns the truncated set **with no error**, so the read starts silently wrong the day the table crosses that line. It bites the largest, longest-running guilds first.
+
+- Build the query from the guild-scoped client inside the factory, so every page carries the guild filter.
+- **Order by something unique**, or add `id` as a final tiebreaker. Range paging over an ordering with ties can skip or repeat rows between requests; sorting in JS afterwards doesn't help.
+- **Never stop on a short page.** `fetchAll` stops only on an empty one, so a server cap below the page size can't truncate it.
+
 ## Configuration
 
 Configuration comes in two halves, and which half a setting belongs in is not a matter of taste:

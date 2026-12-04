@@ -1,6 +1,7 @@
 // backend/admin/names.js — player identities: mapping misread in-game names
 // from the war record onto the members they belong to.
 const crypto = require('crypto');
+const { fetchAll } = require('../pagedRead');
 const { norm } = require('./helpers');
 
 // Levenshtein edit distance — used to suggest the closest known player for an
@@ -43,14 +44,18 @@ module.exports = function registerNames(router, ctx) {
     try {
       const [counts, ids] = await Promise.all([
         // Guild scoping passed in — same reason as server.js's RPC calls: the
-        // SQL function stays guild-agnostic and reads nothing hardcoded.
-        dbFor(req).rpc('get_guild_player_counts', { p_guild_names: aliasesOf(req.guild) }),
+        // SQL function stays guild-agnostic and reads nothing hardcoded. Paged
+        // on player_name, which the function groups by: one row per spelling
+        // ever read off a scoreboard, and a name past the cap would never be
+        // offered for mapping at all.
+        fetchAll(() => dbFor(req)
+          .rpc('get_guild_player_counts', { p_guild_names: aliasesOf(req.guild) })
+          .order('player_name'), { label: 'scoreboard names' }),
         identities.load(req.guildId),
       ]);
-      if (counts.error) throw counts.error;
       const identityRows = ids.rows;
 
-      const unmapped = (counts.data || [])
+      const unmapped = counts
         .filter((c) => !ids.identityForName(c.player_name))
         .map((c) => {
           let best = null;
