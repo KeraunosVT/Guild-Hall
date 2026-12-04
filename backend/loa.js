@@ -450,7 +450,9 @@ module.exports = function createLoa(supabase, identities = null) {
       // check below would pass for whoever's discord_id happened to match.
       const { data: entry } = await db.from('loa_entries').select('discord_id, discord_message_id').eq('id', id).single();
       if (!entry) throw httpError(404, 'LOA not found.');
-      if (entry.discord_id !== discordId && !isAdmin) throw httpError(403, 'You can only cancel your own LOA.');
+      // Strings both sides: a strict compare against a number would refuse
+      // the owner their own LOA. Same rule as permissions.canActFor.
+      if (String(entry.discord_id) !== String(discordId) && !isAdmin) throw httpError(403, 'You can only cancel your own LOA.');
       const { error } = await db.from('loa_entries').delete().eq('id', id);
       if (error) throw httpError(500, 'Failed to cancel LOA.');
       return { messageId: entry.discord_message_id || null };

@@ -7,6 +7,7 @@ require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const express = require('express');
 const { securityHeaders } = require('./securityHeaders');
+const { canActFor } = require('./permissions');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const multer = require('multer');
@@ -502,7 +503,7 @@ app.get('/api/members', async (req, res) => {
 
 app.put('/api/shards/:discordId', async (req, res) => {
   const target = req.params.discordId;
-  if (req.user.id !== target && !userHas(req.user, 'loot.awards')) {
+  if (!canActFor(req.user, target, 'loot.awards')) {
     return res.status(403).json({ error: 'You can only edit your own shards.' });
   }
   if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
@@ -582,7 +583,7 @@ app.get('/api/loot', async (req, res) => {
 
 app.put('/api/loot/:discordId', async (req, res) => {
   const target = req.params.discordId;
-  if (req.user.id !== target && !userHas(req.user, 'loot.awards')) {
+  if (!canActFor(req.user, target, 'loot.awards')) {
     return res.status(403).json({ error: 'You can only edit your own wishlist.' });
   }
   if (!supabase || !lootCatalog) return res.status(503).json({ error: 'Database not configured.' });

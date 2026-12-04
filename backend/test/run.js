@@ -20,6 +20,8 @@ const SUITES = [
   // What the browser may run: no inline script except the static pages' own,
   // by hash, against the real pages through the real middleware.
   ['security headers', 'securityHeaders.js', false],
+  // Your own records, always; anyone else's only with the capability.
+  ['ownership', 'ownership.js', false],
   // Stubbed data module, so it runs without a database too.
   ['elite timer buttons', 'eliteButtons.js', false],
   // Pure rules — who the pool shows a leader, and availability across timezones.

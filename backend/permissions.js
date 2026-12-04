@@ -165,6 +165,23 @@ function userHas(user, permission) {
   return !!user.isAdmin;
 }
 
+// May `user` act on the record belonging to `targetId`? Their own, always;
+// anyone else's only with `permission` — which, like userHas, is already
+// narrowed to the guild this request is for. The one rule behind every member
+// route that takes a :discordId (shards, loot wishlist), so it is written once
+// and tested rather than retyped inline per route.
+//
+// Ids are compared as strings. Discord ids are strings everywhere today, but a
+// number slipping in on either side would make a strict compare quietly refuse
+// the owner — or, written the other way round, quietly admit a stranger. The
+// inline checks this replaced were `req.user.id !== target`, exactly that.
+// No user, no id or no target is a refusal, never a match.
+function canActFor(user, targetId, permission) {
+  if (!user || user.id == null || targetId == null || targetId === '') return false;
+  if (String(user.id) === String(targetId)) return true;
+  return Boolean(permission) && userHas(user, permission);
+}
+
 // Everything granted to any of this member's Discord roles, plus anything
 // granted to them personally — WITHIN ONE GUILD. Capabilities are per-guild:
 // the same person can run loot council in one house and be a plain member in
@@ -192,5 +209,6 @@ module.exports = {
   loadGrants,
   invalidate,
   userHas,
+  canActFor,
   supabase,
 };
