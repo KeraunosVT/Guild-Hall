@@ -159,7 +159,7 @@ const signups = supabase ? createEventSignups(supabase, identities) : null;
 // Same again: a late request names a member, and it must be the same name the
 // attendance table and the officer queue show.
 const lateAttendance = supabase ? createLateAttendance(supabase, identities) : null;
-// Shared with the officer route in admin.js so both surfaces describe a night
+// Shared with the officer route in admin/attendance.js so both surfaces describe a night
 // identically — see the header of eventDetail.js.
 const eventDetail = supabase
   ? createEventDetail(supabase, { identities, loa, signups, lateAttendance, listMembers })

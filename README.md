@@ -49,6 +49,8 @@ Backend and frontend deploy as a single process: `server.js` serves the built fr
 
 ```
 backend/     Express API, Discord bot/gateway, Supabase access
+  admin/     The officer API (/api/admin), one file per feature; admin.js
+             builds the shared services and registers each file's routes
 frontend/    React app (Vite)
 shared/      Game-data JSON shared by both (shards, weapons, elite boss locations, etc.)
 migrations/  SQL, run by hand in the Supabase editor. 000–012 are the original

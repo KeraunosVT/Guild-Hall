@@ -241,7 +241,7 @@ module.exports = function createLateAttendance(supabase, identities) {
       // read-then-write would let two simultaneous approvals both see 'pending'
       // and both write an attendance row; this way the second update matches
       // nothing and the second officer is told so. (Same shape as the Lucent
-      // ledger claim in admin.js.)
+      // ledger claim in admin/lootCurrency.js.)
       const { data: claimed, error: cErr } = await db.from('late_attendance_requests')
         .update({ status, decided_by: (actor && (actor.name || actor.id)) || null, decided_at: now })
         .eq('id', id).eq('status', 'pending')

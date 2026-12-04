@@ -592,7 +592,7 @@ export default function Admin() {
 }
 
 // Shown on the war record right under the match date. The cap matches
-// MATCH_NOTES_MAX in backend/admin.js, which trims anything longer.
+// MATCH_NOTES_MAX in backend/admin/warRecord.js, which trims anything longer.
 function NotesField({ value, onChange }) {
   return (
     <div>

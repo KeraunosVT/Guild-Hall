@@ -28,8 +28,8 @@ const ALLOWED_UNSCOPED = [
   { file: 'guildSettings.js', table: 'guilds', why: 'a tenant editing its OWN registry row; scoped by .eq(id, req.guild.id), not guild_id' },
   { file: 'eventSignups.js', table: 'event_schedule', why: "the recurring-signup sweep's cross-tenant candidate scan; each row carries its own guild_id and every write it leads to is re-scoped through tenantDb by that id" },
   { file: 'questlogImport.js', table: 'questlog_items', why: 'global game reference data, shared by every guild' },
-  { file: 'admin.js', table: 'questlog_items', why: 'global game reference data, shared by every guild' },
-  { file: 'admin.js', table: 'market_potentials', why: 'auction-house prices, identical for every guild' },
+  { file: 'admin/lootItems.js', table: 'questlog_items', why: 'global game reference data, shared by every guild' },
+  { file: 'admin/lootCurrency.js', table: 'market_potentials', why: 'auction-house prices, identical for every guild' },
   { file: 'tenantDb.js', table: 'loot_items', why: 'usage examples in this module\'s own header comment' },
 ];
 
@@ -37,7 +37,25 @@ let fail = 0;
 const problems = [];
 const report = (msg) => { fail++; problems.push(msg); };
 
-const files = fs.readdirSync(DIR).filter((f) => f.endsWith('.js'));
+// Every .js file under backend/, subfolders included — the officer routes live
+// in admin/, and a folder this skipped would be a folder it silently passed.
+// Opt-out rather than opt-in for the same reason: a new folder is audited
+// unless it is named here. Paths are relative to backend/ with forward
+// slashes ('admin/loot.js'), which is how ALLOWED_UNSCOPED names them.
+const SKIP_DIRS = new Set(['node_modules', 'test', 'scripts', 'assets']);
+function listJs(rel = '') {
+  return fs.readdirSync(path.join(DIR, rel), { withFileTypes: true }).flatMap((e) => {
+    const p = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) return SKIP_DIRS.has(e.name) ? [] : listJs(p);
+    return e.name.endsWith('.js') ? [p] : [];
+  });
+}
+const files = listJs();
+if (!files.some((f) => f.startsWith('admin/'))) {
+  // The walk itself is part of what's under test: if it stops reaching admin/,
+  // every check below passes on an empty set.
+  report('NOT SCANNED     admin/ — the officer routes were not found by the file walk');
+}
 const read = (f) => fs.readFileSync(path.join(DIR, f), 'utf8');
 const lineOf = (src, idx) => src.slice(0, idx).split('\n').length;
 
