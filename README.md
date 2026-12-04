@@ -75,12 +75,15 @@ The Vite dev server proxies `/api` to the backend on `:3000` (see `frontend/vite
 ## Tests
 
 ```bash
-cd backend && npm test
+npm test       # from the repo root (runs backend/test/run.js)
+npm run lint   # ESLint over backend and frontend (eslint.config.js)
 ```
 
-Six suites, cheapest first, stopping at the first failure. The first is static and needs no database, so a structural mistake is reported in about a second:
+[CI](.github/workflows/ci.yml) runs the same install a deploy does (`npm ci`, which builds the frontend), then lint and the tests, on every pull request and every push to `main`. It has no database, so it runs the static audit and the stubbed suites and skips the rest — **run the full suite locally against `TEST_SUPABASE_URL` before shipping anything that touches routes or queries.** [Dependabot](.github/dependabot.yml) opens weekly dependency PRs for CI to test.
 
-- **leak audit** — reads the source, not the runtime: every Supabase query is scoped by guild or explicitly allow-listed, every module-level cache is keyed by guild, every `onConflict` target includes `guild_id`, and no per-guild config is read from the environment
+The suites run cheapest first, stopping at the first failure. The first is static and needs no database, so a structural mistake is reported in about a second. The main ones:
+
+- **leak audit** — reads the source, not the runtime: every Supabase query is scoped by guild or explicitly allow-listed, every module-level cache is keyed by guild, every `onConflict` target includes `guild_id`, and no per-guild config is read from the environment. It walks every folder under `backend/` except `test/`, `scripts/`, `assets/` and `node_modules/`, so a new folder is audited by default
 - **login flow** — OAuth, the session cookie, and which guilds a session may touch
 - **bot isolation** — the real interaction handler against the real database with a fake Discord client. No gateway connection, no bot token, no message ever sent
 - **API isolation** — two tenants with *deliberately colliding* data, sweeping every route and then pointing guild A's officer at guild B's row ids

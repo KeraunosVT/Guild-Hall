@@ -1,0 +1,48 @@
+# Runs on every PR and every push to main: the same install a deploy runs
+# (root `npm ci` → postinstall installs backend + frontend and builds the
+# frontend), then lint, then the backend test suite. A broken `vite build`
+# fails here instead of on the host; a broken test fails here instead of
+# never running.
+#
+# No database here. backend/test/run.js runs the static leak audit and the
+# stubbed suites, and skips the ones that need Supabase (login flow, bot and
+# API isolation, signups, late attendance, onboarding, staff guilds, bot
+# presence). Those still have to be run locally against TEST_SUPABASE_URL
+# before a change to routing or queries ships — see README "Tests".
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install and build (same path as a deploy)
+        run: npm ci
+
+      # Catches what the build doesn't: a component used but never imported
+      # compiles fine and crashes only when that branch renders.
+      - name: Lint
+        run: npm run lint
+
+      - name: Backend tests (no database)
+        run: npm test
