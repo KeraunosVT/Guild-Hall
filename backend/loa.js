@@ -71,6 +71,20 @@ function guildDayOfWeek(dow, eventTime, guild) {
 // the night it belongs to. Used to label it as such wherever it's listed.
 const isAfterMidnight = (eventTime, guild) => Boolean(eventTime) && minutesOf(eventTime) < dayStartMinOf(guild);
 
+// One night lifted out of a recurring series — "out every Tuesday, except
+// this one" (saas_018). Only recurring entries have a series to except a date
+// from; on any other type the column is meaningless and is not consulted.
+//
+// Postgres hands a date[] back as YYYY-MM-DD strings, which is what every date
+// in this module already is, so this is a plain string match with no parsing.
+// The frontend has a copy (timeUtils.js) for the LOA page and the Event
+// Calendar; test/guildNightConformance.js holds the two together.
+function loaSkipsDate(entry, dateStr) {
+  if (entry?.type !== 'recurring') return false;
+  const skips = entry.skip_dates;
+  return Array.isArray(skips) && skips.includes(dateStr);
+}
+
 function httpError(status, message) {
   const err = new Error(message);
   err.status = status;
@@ -252,7 +266,7 @@ module.exports = function createLoa(supabase, identities = null) {
       try {
         [data, eventRow] = await Promise.all([
           fetchAll(() => db.from('loa_entries').select(
-            'discord_id, display_name, type, event_date, event_schedule_id, start_date, end_date, day_of_week, start_time, end_time, reason',
+            'discord_id, display_name, type, event_date, event_schedule_id, start_date, end_date, day_of_week, start_time, end_time, reason, skip_dates',
           ).order('id'), { label: 'loa_entries' }),
           eventScheduleId
             ? db.from('event_schedule').select('event_time').eq('id', eventScheduleId).single().then((r) => r.data)
@@ -274,7 +288,12 @@ module.exports = function createLoa(supabase, identities = null) {
         // and has no time scoping to check.
         if (e.type === 'event' && e.event_date === date) matches = inScope(e) && withinLoaWindow(e, eventTime, guild);
         if (e.type === 'range' && e.start_date <= date && e.end_date >= date) matches = true;
-        if (e.type === 'recurring' && e.day_of_week === dow) matches = inScope(e) && withinLoaWindow(e, eventTime, guild);
+        // A night the member lifted out of their series is a night they're
+        // here — checked first, before scope and window, since nothing about
+        // the event can put a removed night back.
+        if (e.type === 'recurring' && e.day_of_week === dow && !loaSkipsDate(e, date)) {
+          matches = inScope(e) && withinLoaWindow(e, eventTime, guild);
+        }
         if (!matches) return;
 
         const entry = {
@@ -457,8 +476,59 @@ module.exports = function createLoa(supabase, identities = null) {
       if (error) throw httpError(500, 'Failed to cancel LOA.');
       return { messageId: entry.discord_message_id || null };
     },
+
+    // Lift ONE night out of a recurring series, or put it back. The series
+    // survives either way — that is the entire point. The LOA board projects a
+    // recurring entry onto every matching night, each with its own X, and the
+    // only id on screen was the rule's: clicking the X on one Tuesday deleted
+    // every Tuesday, for good, with nothing to undo it.
+    //
+    // `skip` false restores. Both are idempotent: removing an already-removed
+    // night and restoring one that was never removed report success without
+    // writing, so a double-click or a stale page can't produce an error about
+    // something already true.
+    //
+    // Removed nights are never pruned, past ones included: unavailableOn() is
+    // asked about finished nights too (a logged event's page), and dropping an
+    // old exception would rewrite "they were here" back into "on LOA".
+    async setOccurrenceSkipped(guild, { id, date, skip, discordId, isAdmin }) {
+      if (!isValidDate(date)) throw httpError(400, 'Date must be in YYYY-MM-DD format.');
+      const db = tenantDb(supabase, guild.id);
+      // Scoped, like cancel(): another guild's LOA is not found, not forbidden.
+      const { data: entry } = await db.from('loa_entries')
+        .select('id, discord_id, type, day_of_week, skip_dates').eq('id', id).maybeSingle();
+      if (!entry) throw httpError(404, 'LOA not found.');
+      if (String(entry.discord_id) !== String(discordId) && !isAdmin) throw httpError(403, 'You can only change your own LOA.');
+      if (entry.type !== 'recurring') {
+        throw httpError(400, 'Only a recurring LOA has nights to remove. Cancel this one instead.');
+      }
+      // The date has to be a night the rule actually lands on, or the exception
+      // describes nothing and sits on the row forever looking like it does
+      // something. A stale page is the realistic way to get here.
+      if (dayOfWeek(date) !== entry.day_of_week) {
+        throw httpError(400, "That date isn't one this LOA covers.");
+      }
+
+      const current = Array.isArray(entry.skip_dates) ? entry.skip_dates.map(String) : [];
+      const has = current.includes(date);
+      if (skip === has) return { changed: false, skipDates: current };
+
+      // Read-modify-write rather than an RPC doing array_append. What this
+      // could lose to is two people excepting two DIFFERENT nights of the same
+      // member's rule in the same instant — not something that happens to a
+      // rule one member owns. Sorted so the stored order is stable.
+      const next = skip ? [...current, date].sort() : current.filter((d) => d !== date);
+      const { error } = await db.from('loa_entries').update({ skip_dates: next }).eq('id', id);
+      if (error) {
+        console.error('loa.setOccurrenceSkipped error:', error.message);
+        throw httpError(500, skip ? 'Failed to remove that night.' : 'Failed to put that night back.');
+      }
+      return { changed: true, skipDates: next };
+    },
   };
 };
+
+module.exports.loaSkipsDate = loaSkipsDate;
 
 module.exports.todayInGuildTz = todayInGuildTz;
 module.exports.parseTimeOfDay = parseTimeOfDay;

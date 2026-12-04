@@ -12,7 +12,7 @@ import EmptyState from '../components/ui/EmptyState';
 import { useFlash } from '../components/ui/useFlash';
 import {
   todayInGuildTz, eventsForGuildDay, daySlot, isAfterMidnight,
-  fmtTimeEst, guildTimezone, getDisplayTimezone,
+  fmtTimeEst, guildTimezone, getDisplayTimezone, loaSkipsDate,
 } from '../timeUtils';
 
 // ── WHAT THIS PAGE IS ───────────────────────────────────────────────────────
@@ -132,7 +132,8 @@ function loaCovering(entries, { date, time, eventScheduleId }) {
   return entries.find((e) => {
     if (e.type === 'range') return e.start_date <= date && e.end_date >= date;
     if (e.type === 'event') return e.event_date === date && scoped(e) && loaWindowCovers(e, time);
-    if (e.type === 'recurring') return e.day_of_week === dow && scoped(e) && loaWindowCovers(e, time);
+    // A night lifted out of the series is one they said they'd be at.
+    if (e.type === 'recurring') return e.day_of_week === dow && !loaSkipsDate(e, date) && scoped(e) && loaWindowCovers(e, time);
     return false;
   }) || null;
 }

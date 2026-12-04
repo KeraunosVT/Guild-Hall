@@ -141,6 +141,40 @@ describe('todayInGuildTz agrees at every half hour, DST changes included', () =>
   }
 });
 
+describe('loaSkipsDate is identical on both sides', () => {
+  // A drift here doesn't error: the Event Calendar says "you're away" on a
+  // night the server knows you'll be there, or the LOA board hides someone
+  // the party builder still counts as out.
+  const DATE = '2026-12-08';
+  const CASES = [
+    { type: 'recurring', day_of_week: 2, skip_dates: [DATE] },
+    { type: 'recurring', day_of_week: 2, skip_dates: ['2026-12-15'] },
+    { type: 'recurring', day_of_week: 2, skip_dates: [] },
+    { type: 'recurring', day_of_week: 2, skip_dates: null },
+    { type: 'recurring', day_of_week: 2 },
+    { type: 'recurring', day_of_week: 2, skip_dates: 'not-an-array' },
+    // Only recurring has a series to except a date from.
+    { type: 'event', event_date: DATE, skip_dates: [DATE] },
+    { type: 'range', start_date: DATE, end_date: DATE, skip_dates: [DATE] },
+    null,
+    undefined,
+  ];
+
+  test('every entry shape agrees', () => {
+    const mismatches = CASES.filter((e) => be.loaSkipsDate(e, DATE) !== fe.loaSkipsDate(e, DATE))
+      .map((e) => JSON.stringify(e));
+    assert.deepEqual(mismatches, []);
+  });
+
+  test('a recurring entry excepting this date is skipped by both, and only that date', () => {
+    const e = { type: 'recurring', day_of_week: 2, skip_dates: ['2026-12-01', DATE] };
+    for (const impl of [be, fe]) {
+      assert.equal(impl.loaSkipsDate(e, DATE), true);
+      assert.equal(impl.loaSkipsDate(e, '2026-12-15'), false);
+    }
+  });
+});
+
 describe('a guild switch leaves nothing behind in the browser', () => {
   test('each guild in turn, in both orders, matches the backend', () => {
     const mismatches = [];

@@ -3,7 +3,7 @@ import axios from 'axios';
 import { useAuth } from '../auth';
 import { CalendarOff, CalendarX2, Plus, Trash2, Settings, X, Repeat, ChevronDown, Pencil, Check } from 'lucide-react';
 
-import { fmtTimeEst, fmtDatetime, todayInGuildTz, eventsForGuildDay, isAfterMidnight, guildDayOfWeek } from '../timeUtils';
+import { fmtTimeEst, fmtDatetime, todayInGuildTz, eventsForGuildDay, isAfterMidnight, guildDayOfWeek, loaSkipsDate } from '../timeUtils';
 import Tabs from '../components/ui/Tabs';
 import { PageShell } from '../components/ui/PageShell';
 import { useFlash } from '../components/ui/useFlash';
@@ -231,6 +231,35 @@ export default function LOA() {
     }
   };
 
+  // Ending a recurring LOA ends it on every week, so it always asks first and
+  // names the weekday. The one-night removal below is the everyday action and
+  // needs no confirmation — it's undone with one click.
+  const cancelSeries = (entry) => {
+    if (window.confirm(`Cancel this LOA for every ${DAYS[entry.day_of_week]}?`)) cancel(entry.id);
+  };
+
+  // One night out of a recurring LOA, or back in (saas_018). The series stays
+  // either way: "I can make it this week" no longer costs the standing rule.
+  const skipOccurrence = async (id, date) => {
+    try {
+      await axios.delete(`/api/loa/${id}/occurrences/${date}`);
+      flash(`Removed ${shortDate(date)} — the rest of the series still stands.`);
+      load();
+    } catch (err) {
+      flash(err.response?.data?.error || 'Failed to remove that night.', false);
+    }
+  };
+
+  const restoreOccurrence = async (id, date) => {
+    try {
+      await axios.post(`/api/loa/${id}/occurrences/${date}`);
+      flash(`${shortDate(date)} is back on the LOA.`);
+      load();
+    } catch (err) {
+      flash(err.response?.data?.error || 'Failed to put that night back.', false);
+    }
+  };
+
   const addScheduleEvent = async () => {
     if (!newEventName.trim() || newEventDay === '') return;
     try {
@@ -325,6 +354,10 @@ export default function LOA() {
   const formatDateHeader = (dateStr) =>
     new Date(dateStr + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
 
+  function shortDate(dateStr) {
+    return new Date(dateStr + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  }
+
   // Every YYYY-MM-DD from start to end inclusive. Built from UTC-based day math
   // rather than local Date/toISOString round-tripping, so it can't skip or repeat
   // a day around a timezone's DST boundary.
@@ -340,6 +373,13 @@ export default function LOA() {
   };
 
   const todayStr = todayInGuildTz();
+
+  // A recurring entry's removed nights that are still ahead. Past ones stay
+  // stored on purpose (the backend never prunes them, so a finished night
+  // keeps saying who was there), but there's nothing to offer back for them.
+  const upcomingSkips = (entry) => (Array.isArray(entry.skip_dates) ? entry.skip_dates : [])
+    .filter((d) => d >= todayStr)
+    .sort();
 
   const upcomingAbsent = useMemo(() => {
     return allEntries.filter((e) => {
@@ -412,7 +452,7 @@ export default function LOA() {
     });
     calendarCells.forEach(({ date }) => {
       const dow = new Date(date + 'T12:00:00').getDay();
-      recurringEntries.filter((e) => e.day_of_week === dow).forEach((e) => add(date, e));
+      recurringEntries.filter((e) => e.day_of_week === dow && !loaSkipsDate(e, date)).forEach((e) => add(date, e));
     });
 
     // Someone with both a range and a recurring entry covering the same day is
@@ -462,7 +502,7 @@ export default function LOA() {
     lookaheadDates.forEach((d) => {
       const dow = new Date(d + 'T12:00:00').getDay();
       recurringEntries
-        .filter((e) => e.day_of_week === dow)
+        .filter((e) => e.day_of_week === dow && !loaSkipsDate(e, d))
         .forEach((e) => { (groups[d] = groups[d] || []).push(e); });
     });
     return Object.entries(groups)
@@ -762,9 +802,33 @@ export default function LOA() {
                           {e.type === 'recurring' && formatRecurringLabel(e)}
                         </div>
                         {e.reason && <div className="text-xs text-ash mt-0.5">{e.reason}</div>}
+                        {/* Your own removed nights, restorable from the tab
+                            you'd actually look in. */}
+                        {e.type === 'recurring' && upcomingSkips(e).length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
+                            <span className="text-ash/60">Not on:</span>
+                            {upcomingSkips(e).map((sd) => (
+                              <button
+                                key={sd}
+                                onClick={() => restoreOccurrence(e.id, sd)}
+                                title={`Put ${shortDate(sd)} back on the LOA`}
+                                className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-ash/70 hover:border-brass hover:text-brassbright"
+                              >
+                                <span className="line-through">{shortDate(sd)}</span>
+                                <span aria-hidden="true">↺</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                       <div className="text-xs text-ash/60 shrink-0 text-right" title="When this LOA was submitted">Filed {fmtDatetime(e.created_at)}</div>
-                      <button onClick={() => cancel(e.id)} className="text-ash hover:text-oxblood shrink-0" title="Cancel LOA">
+                      <button
+                        onClick={() => (e.type === 'recurring' ? cancelSeries(e) : cancel(e.id))}
+                        className="text-ash hover:text-oxblood shrink-0"
+                        title={e.type === 'recurring'
+                          ? `Cancel every ${DAYS[e.day_of_week]} — to drop a single week, use the X on that night in the LOA Board`
+                          : 'Cancel LOA'}
+                      >
                         <X className="w-4 h-4" />
                       </button>
                     </div>
@@ -802,12 +866,15 @@ export default function LOA() {
                                 const entry = m.byDay[i];
                                 const active = !!entry;
                                 const title = active
-                                  ? `${d} — ${formatRecurringOccurrence(entry)}${can('loa.admin') && entry.reason ? ` · ${entry.reason}` : ''}${canCancel ? ' (click to cancel)' : ''}`
+                                  ? `${d} — ${formatRecurringOccurrence(entry)}${can('loa.admin') && entry.reason ? ` · ${entry.reason}` : ''}${canCancel ? ` (click to cancel every ${d})` : ''}`
                                   : d;
                                 return (
                                   <button
                                     key={d}
-                                    onClick={() => active && canCancel && cancel(entry.id)}
+                                    // Ends the rule for every week, so it asks
+                                    // first: a dot is a small target to sit
+                                    // between a finger and a standing absence.
+                                    onClick={() => active && canCancel && cancelSeries(entry)}
                                     disabled={!active || !canCancel}
                                     title={title}
                                     className={`w-6 h-6 rounded-full text-[10px] font-semibold border transition-colors ${
@@ -825,18 +892,50 @@ export default function LOA() {
 
                           {isOpen && (
                             <div className="pl-11 pr-5 pb-3 -mt-1 space-y-1.5">
-                              {activeDays.map(({ d, i, entry }) => (
-                                <div key={i} className="flex items-center gap-2 text-xs">
-                                  <span className="text-brass w-24 shrink-0">{d}</span>
-                                  <span className="text-ash truncate">{formatRecurringOccurrence(entry)}</span>
-                                  {can('loa.admin') && entry.reason && <span className="text-ash/60 truncate">· {entry.reason}</span>}
-                                  {canCancel && (
-                                    <button onClick={() => cancel(entry.id)} className="ml-auto text-ash hover:text-oxblood shrink-0" title="Cancel this day">
-                                      <X className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              ))}
+                              {activeDays.map(({ d, i, entry }) => {
+                                const skips = upcomingSkips(entry);
+                                return (
+                                  <div key={i}>
+                                    <div className="flex items-center gap-2 text-xs">
+                                      <span className="text-brass w-24 shrink-0">{d}</span>
+                                      <span className="text-ash truncate">{formatRecurringOccurrence(entry)}</span>
+                                      {can('loa.admin') && entry.reason && <span className="text-ash/60 truncate">· {entry.reason}</span>}
+                                      {canCancel && (
+                                        <button
+                                          onClick={() => cancelSeries(entry)}
+                                          className="ml-auto text-ash hover:text-oxblood shrink-0"
+                                          title={`Cancel every ${d} — to drop a single week, use the X on that night in the agenda below`}
+                                        >
+                                          <X className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                    {/* Nights lifted out of this series, so the
+                                        board shows the exceptions, not just the
+                                        rule. Restorable by whoever could
+                                        remove them. */}
+                                    {skips.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-1.5 mt-1 ml-[6.5rem] text-[11px]">
+                                        <span className="text-ash/60">Not on:</span>
+                                        {skips.map((sd) => (
+                                          <button
+                                            key={sd}
+                                            onClick={() => canCancel && restoreOccurrence(entry.id, sd)}
+                                            disabled={!canCancel}
+                                            title={canCancel ? `Put ${shortDate(sd)} back on the LOA` : 'Removed from this LOA'}
+                                            className={`inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-ash/70 ${
+                                              canCancel ? 'hover:border-brass hover:text-brassbright' : 'cursor-default'
+                                            }`}
+                                          >
+                                            <span className="line-through">{shortDate(sd)}</span>
+                                            {canCancel && <span aria-hidden="true">↺</span>}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -877,9 +976,35 @@ export default function LOA() {
                             </div>
                             <div className="text-xs text-ash/60 shrink-0 text-right" title="When this LOA was submitted">Filed {fmtDatetime(e.created_at)}</div>
                             {(can('loa.admin') || e.discord_id === user?.id) && (
-                              <button onClick={() => cancel(e.id)} className="text-ash hover:text-oxblood shrink-0" title="Cancel LOA">
-                                <X className="w-4 h-4" />
-                              </button>
+                              e.type === 'recurring' ? (
+                                // This row is ONE night of a standing rule, not
+                                // the rule. The X removes just this night; ending
+                                // the whole series is a second, deliberately
+                                // separate button that asks first. (The X used
+                                // to cancel every week, silently.)
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <button
+                                    onClick={() => skipOccurrence(e.id, date)}
+                                    className="text-ash hover:text-brassbright"
+                                    title={`Remove just ${formatDateHeader(date)} — every other ${DAYS[e.day_of_week]} stays`}
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    onClick={() => window.confirm(
+                                      `Cancel this LOA for EVERY ${DAYS[e.day_of_week]}, not just ${formatDateHeader(date)}?`,
+                                    ) && cancel(e.id)}
+                                    className="text-ash/50 hover:text-oxblood"
+                                    title={`Cancel every ${DAYS[e.day_of_week]}`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <button onClick={() => cancel(e.id)} className="text-ash hover:text-oxblood shrink-0" title="Cancel LOA">
+                                  <X className="w-4 h-4" />
+                                </button>
+                              )
                             )}
                           </div>
                         ))}

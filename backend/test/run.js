@@ -22,6 +22,8 @@ const SUITES = [
   ['security headers', 'securityHeaders.js', false],
   // Your own records, always; anyone else's only with the capability.
   ['ownership', 'ownership.js', false],
+  // One night off a recurring LOA, and the party builder agreeing.
+  ['LOA nights', 'loaOccurrences.js', false],
   // Stubbed data module, so it runs without a database too.
   ['elite timer buttons', 'eliteButtons.js', false],
   // Pure rules — who the pool shows a leader, and availability across timezones.

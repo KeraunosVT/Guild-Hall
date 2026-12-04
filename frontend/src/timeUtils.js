@@ -67,6 +67,16 @@ export function guildDayOfWeek(dow, eventTime) {
 // of the night it belongs to — worth labelling wherever it's listed.
 export const isAfterMidnight = (eventTime) => Boolean(eventTime) && minutesOf(eventTime) < dayStartMin();
 
+// One night lifted out of a recurring LOA (saas_018). Mirror of loaSkipsDate
+// in backend/loa.js, held in step by test/guildNightConformance.js: a drift
+// here shows someone as away on a night they said they'd be there, or hides
+// someone who is genuinely out.
+export function loaSkipsDate(entry, dateStr) {
+  if (entry?.type !== 'recurring') return false;
+  const skips = entry.skip_dates;
+  return Array.isArray(skips) && skips.includes(dateStr);
+}
+
 // Events for one guild night, newest-last. Not a plain day_of_week filter:
 // Saturday night's list has to pull in the Sunday 00:30 row and leave Sunday
 // evening's rows out.

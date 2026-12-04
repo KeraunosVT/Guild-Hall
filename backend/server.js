@@ -777,6 +777,36 @@ app.delete('/api/loa/:id', async (req, res) => {
   }
 });
 
+// Remove ONE night from a recurring LOA, or put it back.
+//
+// Separate from DELETE /api/loa/:id on purpose. That one ends the standing
+// rule; this one lifts a single date out of it. The board shows a recurring
+// entry under every matching night, so those nights look like rows you can
+// delete — and until this existed, deleting one deleted all of them. Two
+// different destructive scopes need two routes, or the page can't offer the
+// small one.
+//
+// DELETE removes the night, POST restores it: the night is the resource, and
+// the series it belongs to is untouched either way. Ownership is checked in
+// loa.setOccurrenceSkipped, against the guild-scoped row, as cancel does.
+const loaOccurrence = (skip) => async (req, res) => {
+  if (!loa) return res.status(503).json({ error: 'Database not configured.' });
+  try {
+    const result = await loa.setOccurrenceSkipped(req.guild, {
+      id: req.params.id,
+      date: req.params.date,
+      skip,
+      discordId: req.user.id,
+      isAdmin: userHas(req.user, 'loa.admin'),
+    });
+    res.json({ ok: true, skip_dates: result.skipDates });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+};
+app.delete('/api/loa/:id/occurrences/:date', loaOccurrence(true));
+app.post('/api/loa/:id/occurrences/:date', loaOccurrence(false));
+
 // ── EVENT SIGNUPS ────────────────────────────────────────────────────────────
 // Opt-in attendance for a dated occurrence: a row means "I'm coming", and there
 // is no row for "I'm not" (see backend/eventSignups.js for the full argument).
