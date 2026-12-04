@@ -6,7 +6,7 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const express = require('express');
-const helmet = require('helmet');
+const { securityHeaders } = require('./securityHeaders');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const multer = require('multer');
@@ -80,33 +80,10 @@ const geminiQuota = require('./geminiQuota')();
 // list of full origins, e.g. CORS_ORIGINS=http://localhost:5173
 const CORS_ORIGINS = (process.env.CORS_ORIGINS || '')
   .split(',').map((s) => s.trim()).filter((s) => /^https?:\/\//.test(s));
-// Security headers. The CSP is deliberately permissive enough for what the app
-// actually loads — Google Fonts, Discord avatars, the Supabase image bucket,
-// and the landing page's inline <style>/<script> — while still shutting down
-// the obvious vectors (framing, plugin embeds, base-tag hijacking). If you add
-// a new external asset host, add it here or it'll be blocked.
-app.use(helmet({
-  contentSecurityPolicy: {
-    directives: {
-      defaultSrc: ["'self'"],
-      // Paddle.js (checkout on /setup) must load from Paddle's CDN — their docs
-      // forbid self-hosting it — and opens its checkout in a Paddle-hosted
-      // frame that talks back to Paddle's APIs.
-      scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdn.paddle.com'],  // + landing page inline script
-      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdn.paddle.com'],
-      fontSrc: ["'self'", 'https://fonts.gstatic.com'],
-      imgSrc: ["'self'", 'data:', 'https://cdn.discordapp.com', 'https://*.supabase.co', 'https://*.paddle.com'],
-      connectSrc: ["'self'", 'https://*.supabase.co', 'https://*.paddle.com'],
-      frameSrc: ['https://*.paddle.com'],
-      frameAncestors: ["'none'"],
-      objectSrc: ["'none'"],
-      baseUri: ["'self'"],
-    },
-  },
-  // The app is same-origin; this header can interfere with OAuth popups/redirects
-  // on some setups and buys little here, so keep it relaxed.
-  crossOriginOpenerPolicy: false,
-}));
+// Security headers — the CSP and friends live in securityHeaders.js, with why
+// each host is there. If you add a new external asset host, add it there or
+// the browser will block it.
+app.use(securityHeaders());
 
 app.use(cors({ origin: CORS_ORIGINS.length ? CORS_ORIGINS : false, credentials: true }));
 // The billing webhook goes BEFORE express.json(): Paddle signs the exact bytes

@@ -101,6 +101,10 @@ Use [`fetchAll`](backend/pagedRead.js) for any read of a table with no natural b
 - **Order by something unique**, or add `id` as a final tiebreaker. Range paging over an ordering with ties can skip or repeat rows between requests; sorting in JS afterwards doesn't help.
 - **Never stop on a short page.** `fetchAll` stops only on an empty one, so a server cap below the page size can't truncate it.
 
+### Security
+
+- **What the browser may run** — [`backend/securityHeaders.js`](backend/securityHeaders.js). No inline script anywhere except the inline scripts in `landing.html` and `commands.html`, which are allowed by hash. The hashes are computed from the files at boot, so editing those scripts needs no change there. Images may come from any HTTPS host. No other site may frame the hall. If something stops loading after a change, the browser console names the directive that blocked it, and that file is where to add it. `test/securityHeaders.js` checks the real pages through the real middleware.
+
 ## Configuration
 
 Configuration comes in two halves, and which half a setting belongs in is not a matter of taste:
