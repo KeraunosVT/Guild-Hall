@@ -360,6 +360,21 @@ Leave the allowlist in place until both are done.
 - Paying again restores it automatically.
 - To suspend a guild yourself, set `suspended_reason = 'staff'`. A payment never lifts that.
 
+## 12. Locking the anon key out (saas_017)
+
+The browser never talks to Supabase. Every query goes through the backend with the service key, so the public **anon** key should reach nothing. `saas_017_lock_down_anon.sql` makes sure of it: RLS on every table, no table or function privileges for `anon` or `authenticated`, and the same for anything created later.
+
+1. **Database:** SQL Editor → paste and run `migrations/saas_017_lock_down_anon.sql` (after saas_016), as one script. Run it on the test project too. It is safe to run with the app live: it removes nothing the app uses, and the app only uses the service key.
+2. It checks itself at the end. Success prints `saas_017: every table has RLS, anon/authenticated reach nothing, service_role can call everything`. If anything is still open it raises `saas_017 did not take — nothing applied`, lists what, and rolls the whole script back.
+3. **Confirm from outside** with the anon key (Project Settings → API). Both must be refused (401/403 with `permission denied`), not answered:
+
+```powershell
+curl.exe "https://YOUR_PROJECT.supabase.co/rest/v1/guilds?select=id&limit=1" -H "apikey: ANON_KEY" -H "Authorization: Bearer ANON_KEY"
+curl.exe -X POST "https://YOUR_PROJECT.supabase.co/rest/v1/rpc/get_stats_summary" -H "apikey: ANON_KEY" -H "Authorization: Bearer ANON_KEY" -H "Content-Type: application/json" -d '{\"p_guild_id\":\"00000000-0000-4000-8000-000000000000\",\"p_guild_names\":[]}'
+```
+
+The second one matters most. Before saas_017, every function was callable with the anon key; only the missing table privileges stopped a call from doing anything. It uses a read-only function and a guild id that can't exist, so it changes nothing even if the lockdown didn't take.
+
 ## Troubleshooting
 
 | Symptom | Check |

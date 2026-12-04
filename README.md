@@ -104,6 +104,7 @@ Use [`fetchAll`](backend/pagedRead.js) for any read of a table with no natural b
 ### Security
 
 - **What the browser may run** — [`backend/securityHeaders.js`](backend/securityHeaders.js). No inline script anywhere except the inline scripts in `landing.html` and `commands.html`, which are allowed by hash. The hashes are computed from the files at boot, so editing those scripts needs no change there. Images may come from any HTTPS host. No other site may frame the hall. If something stops loading after a change, the browser console names the directive that blocked it, and that file is where to add it. `test/securityHeaders.js` checks the real pages through the real middleware.
+- **Who can reach the database** — only the service key. `migrations/saas_017_lock_down_anon.sql` turns RLS on everywhere and leaves `anon` and `authenticated` no table, sequence or function privileges, now or for objects created later. If the browser ever needs Supabase directly, grant that access deliberately, with a policy.
 
 ## Configuration
 
