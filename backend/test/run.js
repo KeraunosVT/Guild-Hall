@@ -22,6 +22,9 @@ const SUITES = [
   ['security headers', 'securityHeaders.js', false],
   // Your own records, always; anyone else's only with the capability.
   ['ownership', 'ownership.js', false],
+  // Shard wishlists by weapon: each item's cost, the officer-only priorities,
+  // and old per-type rows read into the new shape without losing demand.
+  ['shard wishlist', 'shardWishlist.js', false],
   // One night off a recurring LOA, and the party builder agreeing.
   ['LOA nights', 'loaOccurrences.js', false],
   // An LOA for one one-off event, and which event each LOA counts against.

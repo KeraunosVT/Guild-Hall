@@ -22,17 +22,13 @@ const ICON_PREFIX = 'currency-icons/';
 // Shard icons can be added here as their source URLs turn up, or passed on the
 // command line — the shard keys are in shared/shards.json.
 //
-// The archboss pieces are I_Arcboss_piece_001..003; only those three exist
-// (004+ are 404), so the shard types in shards.json can't each have their
-// own. Which piece belongs to which shard is a game-knowledge call, not
-// something the filenames give away.
-//
-// Unmapped so far: thunderstruck_snow_flowers and thunderstruck_giant_tree_branch.
-// They render with the coin fallback until someone supplies a source URL — the
-// likely shape is the BFB_Ice_Flower / BFB_IT_BroorkTree pair below, but the
-// exact filenames weren't confirmed, so they aren't guessed at here.
+// The original archboss pieces are I_Arcboss_piece_001..003. The Thunderstruck
+// pair continue the numbering but under a corrected spelling — I_Archboss_piece_005
+// and _006 (the Arcboss spelling 404s past 003) — and the Otherworldly shards are
+// a separate I_Teraboss_Piece_ series.
 const MISC = 'https://cdn.questlog.gg/throne-and-liberty/assets/Game/Image/Icon/Item_128/Misc';
 const ARCBOSS_PIECE = (n) => `${MISC}/I_Arcboss_piece_${n}.webp`;
+const ARCHBOSS_PIECE = (n) => `${MISC}/I_Archboss_piece_${n}.webp`;
 
 const KNOWN = {
   lucent: 'https://cdn.questlog.gg/throne-and-liberty/assets/Game/Image/Icon/BM_Large/ICO_BMCoin_Gold_BM.webp',
@@ -41,6 +37,9 @@ const KNOWN = {
   thundercloud_scale: ARCBOSS_PIECE('003'),
   scorched_frostblooms: `${MISC}/BFB_Ice_Flower_001.webp`,
   scorched_branches: `${MISC}/BFB_IT_BroorkTree_001.webp`,
+  thunderstruck_snow_flowers: ARCHBOSS_PIECE('005'),
+  thunderstruck_giant_tree_branch: ARCHBOSS_PIECE('006'),
+  otherworldly_minds_eye: `${MISC}/I_Teraboss_Piece_001.webp`,
 };
 
 // If another currency is ever added: don't bother searching questlog's item API
