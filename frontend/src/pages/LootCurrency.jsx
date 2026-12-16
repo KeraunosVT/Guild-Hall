@@ -43,11 +43,22 @@ export default function LootCurrency() {
     return Object.values(m).sort((a, b) => (a.display_name || '').localeCompare(b.display_name || ''));
   }, [currencyAwards]);
 
-  const giveCurrency = (discordId, currency, amount, reason) => {
+  // Shards also come off the member's wishlist (server side); the message says
+  // what changed, so nobody has to open their list to check.
+  const giveCurrency = (discordId, currency, amount, reason, weapon = null) => {
     const member = members.find((m) => m.id === discordId);
     setCurrencyBusy(true);
-    axios.post('/api/admin/currency-awards', { discord_id: discordId, display_name: member?.name, currency, amount, reason })
-      .then(() => { load(); flash(`Gave ${amount.toLocaleString()} ${currency} to ${member?.name || 'member'}.`); })
+    axios.post('/api/admin/currency-awards', { discord_id: discordId, display_name: member?.name, currency, amount, reason, weapon })
+      .then((res) => {
+        load();
+        const gave = `Gave ${amount.toLocaleString()} ${CURRENCY_LABEL[currency] || currency} to ${member?.name || 'member'}.`;
+        const d = res.data?.deducted;
+        if (res.data?.deduction_error) { flash(`${gave} ${res.data.deduction_error}`, false); return; }
+        if (!d) { flash(gave); return; }
+        const parts = d.applied.map((a) => (a.to === 0 ? `${a.weapon} is done and came off their list` : `${a.weapon} now needs ${a.to}`));
+        if (d.fromUnlinked) parts.push(`${d.fromUnlinked} off their unlinked count`);
+        flash(parts.length ? `${gave} ${parts.join('; ')}.` : `${gave} Nothing on their list needed it.`);
+      })
       .catch((err) => flash(err.response?.data?.error || 'Failed to record grant.', false))
       .finally(() => setCurrencyBusy(false));
   };
@@ -181,6 +192,30 @@ function CurrencyGiveForm({ members, busy, onGive }) {
   const [currency, setCurrency] = useState('lucent');
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
+  // Shards come off the member's wishlist: this is their list, fetched when a
+  // member is picked, and the item the grant goes toward first.
+  const [wishlist, setWishlist] = useState(null);
+  const [toward, setToward] = useState('');
+  const isShard = currency !== 'lucent';
+
+  useEffect(() => {
+    setWishlist(null);
+    if (!memberId) return undefined;
+    let live = true;
+    axios.get(`/api/admin/currency-awards/wishlist/${encodeURIComponent(memberId)}`)
+      .then((res) => { if (live) setWishlist(res.data); })
+      .catch(() => { if (live) setWishlist({ weapons: [], unlinked: {}, failed: true }); });
+    return () => { live = false; };
+  }, [memberId]);
+
+  // Their items that take this shard and still need some, in list order.
+  const towardOptions = useMemo(
+    () => (wishlist?.weapons || []).filter((w) => w.shard === currency && w.need > 0),
+    [wishlist, currency],
+  );
+  useEffect(() => {
+    setToward(towardOptions[0] ? `${towardOptions[0].boss}|${towardOptions[0].weapon}` : '');
+  }, [towardOptions]);
 
   const suggestions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -217,7 +252,7 @@ function CurrencyGiveForm({ members, busy, onGive }) {
   const submit = () => {
     const amt = parseInt(amount, 10);
     if (!memberId || !Number.isFinite(amt) || amt <= 0) return;
-    onGive(memberId, currency, amt, reason.trim());
+    onGive(memberId, currency, amt, reason.trim(), isShard ? toward || null : null);
     // Member and currency stay put — grants tend to come in runs for the same
     // person or the same payout, so only the per-grant fields reset.
     setAmount(''); setReason('');
@@ -255,6 +290,23 @@ function CurrencyGiveForm({ members, busy, onGive }) {
         className="bg-hall border border-line rounded-lg px-3 py-2 text-sm text-bone focus:outline-none focus:border-brass">
         {CURRENCY_TYPES.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
       </select>
+      {/* Which item the shards go toward. Anything past its need goes to
+          their other items on the same shard; one that reaches 0 comes off
+          their list. */}
+      {isShard && memberId && wishlist && (towardOptions.length > 0 ? (
+        <select value={toward} onChange={(e) => setToward(e.target.value)} title="Comes off this item's need first"
+          className="bg-hall border border-line rounded-lg px-3 py-2 text-sm text-bone focus:outline-none focus:border-brass max-w-[260px]">
+          {towardOptions.map((w) => (
+            <option key={`${w.boss}|${w.weapon}`} value={`${w.boss}|${w.weapon}`}>
+              Toward {w.weapon}{w.build ? ` (${w.build})` : ''} — needs {w.need}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <span className="text-xs text-ash/70 max-w-[220px]">
+          {wishlist.failed ? "Couldn't load their shard list." : 'Nothing on their list needs this shard — nothing will be deducted.'}
+        </span>
+      ))}
       <input
         type="number" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount"
         className="bg-hall border border-line rounded-lg px-3 py-2 text-sm text-bone focus:outline-none focus:border-brass w-28"
