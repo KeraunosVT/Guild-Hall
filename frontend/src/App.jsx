@@ -7,6 +7,7 @@ import ErrorBoundary, { RouteErrorBoundary } from './components/ErrorBoundary';
 import Topbar from './components/Topbar';
 import EliteTimerBar from './components/EliteTimerBar';
 import Sigil from './components/Sigil';
+import WhatsNew from './components/WhatsNew';
 import Home from './pages/Home';
 import MatchStats from './pages/MatchStats';
 import Roster from './pages/Roster';
@@ -73,6 +74,9 @@ function Layout() {
           </RouteErrorBoundary>
         </main>
       </div>
+      {/* Inside the signed-in, guild-loaded shell only: never on the login
+          screen or the public pages. */}
+      <WhatsNew />
     </div>
   );
 }
