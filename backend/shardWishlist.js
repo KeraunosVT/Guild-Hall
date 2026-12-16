@@ -231,7 +231,11 @@ function applyGrant(stored, { shard, amount, target = null }, now) {
   };
 }
 
+// Is this a weapon the wishlist knows, under that source? The one list every
+// stored key is checked against.
+const isWeapon = (boss, weapon) => VALID.has(`${boss}|${weapon}`);
+
 module.exports = {
-  read, normalize, fromLegacy, keepPriorities, stampChanges, hidePriorities, cleanRanking, shardFor, costFor,
+  read, normalize, fromLegacy, keepPriorities, stampChanges, hidePriorities, cleanRanking, shardFor, costFor, isWeapon,
   applyGrant,
 };

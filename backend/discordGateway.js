@@ -1843,6 +1843,29 @@ function listTextChannels(guildHall) {
     .map((ch) => ({ id: ch.id, name: ch.name }));
 }
 
+// One message into one of THIS guild's text channels, for posts an officer
+// aims at a channel they picked (the shard priority list). The channel is
+// looked up inside the guild's own cache, the same as listTextChannels, so an
+// id from another tenant's server is "not found" rather than posted into.
+//
+// `message` is { content, allowed_mentions } in Discord's REST shape — what
+// backend/shardPriority.js buildPost produces. Mentions are only what it
+// names: no @everyone, no roles, at most the listed users.
+//
+// Throws, unlike postToChannel: the caller reports a failed post to the
+// officer who pressed the button.
+async function postToGuildChannel(guildHall, channelId, message) {
+  const guild = getGuild(guildHall && guildHall.discord_guild_id);
+  if (!guild) throw new Error("The bot isn't connected to this guild's Discord server right now.");
+  const channel = guild.channels.cache.get(String(channelId || ''));
+  if (!channel || (channel.type !== ChannelType.GuildText && channel.type !== ChannelType.GuildAnnouncement)) {
+    throw new Error("That channel isn't a text channel in this guild's server.");
+  }
+  const users = Array.isArray(message?.allowed_mentions?.users) ? message.allowed_mentions.users.map(String).slice(0, 100) : [];
+  await channel.send({ content: String(message?.content || ''), allowedMentions: { parse: [], users } });
+  return { name: channel.name };
+}
+
 // Snap the current members in a voice channel.
 function getVoiceMembers(guildHall, channelId) {
   const guild = getGuild(guildHall && guildHall.discord_guild_id);
@@ -1918,7 +1941,7 @@ module.exports = {
   start, listVoiceChannels, listTextChannels, getVoiceMembers, deleteLoaMessage, notifyAttendance, announceLoaEntry,
   notifyLateAttendance,
   postSignupMessage, refreshSignupMessage, deleteSignupMessage, sendSignupReminders,
-  sendDirectMessage, postToChannel, lookupUser, setPresenceListener, setSupportTickets,
+  sendDirectMessage, postToChannel, postToGuildChannel, lookupUser, setPresenceListener, setSupportTickets,
 };
 
 // ── Test seam ───────────────────────────────────────────────────────────────

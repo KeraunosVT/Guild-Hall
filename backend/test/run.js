@@ -25,6 +25,9 @@ const SUITES = [
   // Shard wishlists by weapon: each item's cost, the officer-only priorities,
   // and old per-type rows read into the new shape without losing demand.
   ['shard wishlist', 'shardWishlist.js', false],
+  // The Priority tab: request keys, stale confirmations, the Discord post, and
+  // posting only ever into the requesting guild's own channel.
+  ['shard priority', 'shardPriority.js', false],
   // One night off a recurring LOA, and the party builder agreeing.
   ['LOA nights', 'loaOccurrences.js', false],
   // An LOA for one one-off event, and which event each LOA counts against.
