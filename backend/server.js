@@ -20,12 +20,7 @@ const { listMembers, listRoles } = require('./discord');
 const createGuildContext = require('./guildContext');
 const { tenantDb } = require('./tenantDb');
 const { fetchAll } = require('./pagedRead');
-const SHARDS = require('../shared/shards.json');
-const BOSS_WEAPONS = require('../shared/archbossWeapons.json');
-const BUILDS = ['PvP', 'PvE'];
-const VALID_BOSS_WEAPONS = new Set(
-  Object.entries(BOSS_WEAPONS).flatMap(([boss, list]) => list.map((w) => `${boss}|${w}`))
-);
+const shardWishlist = require('./shardWishlist');
 const createLootCatalog = require('./lootCatalog');
 const createEliteTimers = require('./eliteTimers');
 const createGearIlvl = require('./gearIlvl');
@@ -495,9 +490,12 @@ app.post('/api/gear-ilvl', gearSubmitLimiter, gearUpload.single('image'), async 
   }
 });
 
-// ── MEMBERS AREA: Archboss shard tracker ─────────────────────────────────────
-// Any logged-in member sees the full tally. Editing a row is restricted to its
-// owner (matched by Discord id) or an admin — enforced here, not just in the UI.
+// ── MEMBERS AREA: Shard wishlist ─────────────────────────────────────────────
+// Each member links the weapons, armor and accessories they're working toward,
+// and each carries how many of its shard they still need (backend/shardWishlist.js
+// has the shape, the caps and the reading of old per-type rows). Any logged-in
+// member sees every wishlist. Editing a row is restricted to its owner (matched
+// by Discord id) or a loot officer — enforced here, not just in the UI.
 app.get('/api/members', async (req, res) => {
   try {
     const members = await listMembers(req.guild);
@@ -508,38 +506,73 @@ app.get('/api/members', async (req, res) => {
         dbFor(req).from('shard_counts').select('discord_id, shards'),
         dbFor(req).from('member_roles').select('discord_id, pvp_role'),
       ]);
-      (shardData || []).forEach((r) => { counts[r.discord_id] = r.shards || {}; });
+      // Old-shape rows are converted here on the way out; see shardWishlist.js.
+      // Priorities are blanked for anyone who isn't a loot officer.
+      const officer = userHas(req.user, 'loot.awards');
+      (shardData || []).forEach((r) => {
+        const s = shardWishlist.read(r.shards);
+        counts[r.discord_id] = officer ? s : shardWishlist.hidePriorities(s);
+      });
       (roleData || []).forEach((r) => { roles[r.discord_id] = r.pvp_role || ''; });
     }
-    res.json({ members: members.map((m) => ({ ...m, shards: counts[m.id] || {}, pvp_role: roles[m.id] || '' })) });
+    res.json({
+      members: members.map((m) => ({ ...m, shards: counts[m.id] || shardWishlist.read(null), pvp_role: roles[m.id] || '' })),
+    });
   } catch (err) {
     console.error('Members list error:', err.response?.data?.message || err.message);
     res.status(502).json({ error: err.response?.data?.message || err.message });
   }
 });
 
+// The guild's weapon ranking: which weapons' shards go out first. One row per
+// guild (saas_021). Loot officers only, both ways, like the per-member
+// priorities — and declared BEFORE /api/shards/:discordId, which would
+// otherwise take "weapon-ranking" for a Discord id.
+app.get('/api/shards/weapon-ranking', async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
+  if (!userHas(req.user, 'loot.awards')) return res.status(403).json({ error: 'The weapon ranking is visible to loot officers only.' });
+  const { data, error } = await dbFor(req).from('shard_weapon_ranking').select('weapons').maybeSingle();
+  if (error) { console.error('Weapon ranking read error:', error.message); return res.status(500).json({ error: 'Failed to load the weapon ranking.' }); }
+  res.json({ weapons: shardWishlist.cleanRanking(data?.weapons) });
+});
+
+// The whole list each time — adding, removing and dragging all send it, so
+// what's stored is always the order the officer last saw.
+app.put('/api/shards/weapon-ranking', async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
+  if (!userHas(req.user, 'loot.awards')) return res.status(403).json({ error: 'Only loot officers can rank weapons.' });
+  const weapons = shardWishlist.cleanRanking(req.body?.weapons);
+  const { error } = await dbFor(req).from('shard_weapon_ranking')
+    .upsert({ weapons, updated_at: new Date().toISOString(), updated_by: req.user.id }, { onConflict: 'guild_id' });
+  if (error) { console.error('Weapon ranking save error:', error.message); return res.status(500).json({ error: 'Failed to save the weapon ranking.' }); }
+  res.json({ weapons });
+});
+
 app.put('/api/shards/:discordId', async (req, res) => {
-  const target = req.params.discordId;
+  const target = String(req.params.discordId);
   if (!canActFor(req.user, target, 'loot.awards')) {
     return res.status(403).json({ error: 'You can only edit your own shards.' });
   }
   if (!supabase) return res.status(503).json({ error: 'Database not configured.' });
-  const incoming = req.body?.shards || {};
-  const shards = {};
-  SHARDS.types.forEach((t) => {
-    const v = parseInt(incoming[t.key], 10);
-    shards[t.key] = Math.max(0, Math.min(SHARDS.max, Number.isFinite(v) ? v : 0));
-  });
-  const incomingWeapons = Array.isArray(incoming.weapons) ? incoming.weapons : [];
-  shards.weapons = incomingWeapons
-    .filter((w) => w && VALID_BOSS_WEAPONS.has(`${w.boss}|${w.weapon}`))
-    .map((w) => ({ boss: w.boss, weapon: w.weapon, build: BUILDS.includes(w.build) ? w.build : '' }))
-    .slice(0, 50);
+  // Each item's need is capped at its own cost (90 archboss, 60 Heroic weapon,
+  // 30 Heroic armor or accessory). The page clamps as you type, but this is the
+  // one that decides.
+  let shards = shardWishlist.normalize(req.body?.shards);
+  const { data: existing, error: readError } = await dbFor(req).from('shard_counts')
+    .select('shards').eq('discord_id', target).maybeSingle();
+  if (readError) { console.error('Shard read error:', readError.message); return res.status(500).json({ error: 'Failed to save shards.' }); }
+  // Priority is an officer's call; a member saving their own row keeps
+  // whatever priorities are already stored, whatever the request says.
+  const officer = userHas(req.user, 'loot.awards');
+  if (!officer) shards = shardWishlist.keepPriorities(shards, existing?.shards);
+  // Each item's Last Updated moves only when its need actually changed.
+  const now = new Date().toISOString();
+  shards = shardWishlist.stampChanges(shards, existing?.shards, now);
   const display_name = (req.body?.display_name || req.user.username || '').slice(0, 120);
   const { error } = await dbFor(req).from('shard_counts')
-    .upsert({ discord_id: target, display_name, shards, updated_at: new Date().toISOString() });
+    .upsert({ discord_id: target, display_name, shards, updated_at: now }, { onConflict: 'guild_id,discord_id' });
   if (error) { console.error('Shard save error:', error.message); return res.status(500).json({ error: 'Failed to save shards.' }); }
-  res.json({ shards });
+  res.json({ shards: officer ? shards : shardWishlist.hidePriorities(shards) });
 });
 
 // ── MEMBERS AREA: Loot wishlist ──────────────────────────────────────────────

@@ -27,7 +27,10 @@ require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 const { createClient } = require('@supabase/supabase-js');
 const LOOT = require('../../shared/loot.json');
-const SHARDS = require('../../shared/shards.json');
+const SHARD_WEAPONS = require('../../shared/shardWeapons.json');
+const BOSS_WEAPONS = require('../../shared/archbossWeapons.json');
+const WEAPON_CLASSES = require('../../shared/weaponClasses.json');
+const shardWishlist = require('../shardWishlist');
 const { guildTimeOn } = require('../eliteTimers');
 const {
   DEMO_DISCORD_GUILD, DEMO_GUILD_ID, ROLE_OFFICER, ROLE_MEMBER, ROLE_RAIDER, ROLE_TRIAL, MEMBERS,
@@ -178,9 +181,21 @@ async function seed() {
     };
   })));
 
+  // Wishlists in the stored shape: one to three items each, from across the
+  // archboss and Heroic lists, partway to done.
+  const shardItems = SHARD_WEAPONS.sources.flatMap((s) => [...(s.weapons || BOSS_WEAPONS[s.key] || []), ...(s.gear || [])]
+    .map((weapon) => ({ boss: s.key, weapon })));
   await insert('shard_counts', MEMBERS.slice(0, 16).map((m) => ({
     ...g, discord_id: m.id, display_name: m.name,
-    shards: Object.fromEntries(SHARDS.types.map((t, i) => [t.key, (m.n * 7 + i * 11) % SHARDS.max])),
+    shards: shardWishlist.normalize({
+      weapons: [0, 1, 2].slice(0, 1 + (m.n % 3)).map((k) => {
+        const item = shardItems[(m.n * 7 + k * 13) % shardItems.length];
+        return {
+          ...item, build: ['PvP', 'PvE', ''][(m.n + k) % 3], class: (m.classes || [])[0] ? WEAPON_CLASSES[m.classes[0]] || '' : '',
+          need: (m.n * 11 + k * 17) % (shardWishlist.costFor(item.boss, item.weapon) + 1), priority: '', updated: ago(60 * 24 * ((m.n + k) % 20)),
+        };
+      }),
+    }),
     updated_at: iso(),
   })));
 
