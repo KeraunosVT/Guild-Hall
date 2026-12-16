@@ -4,6 +4,8 @@ import { useAuth } from '../auth';
 import {
   SOURCES, SOURCE, WEAPONS_BY_SOURCE, SHARD_LABEL, SHARD_ORDER, COSTS, CLASSES, shardFor, costFor, costNote,
 } from '../shardRules';
+import PriorityBoard from '../components/shards/PriorityBoard';
+import { BUILD_PILL, BUILD_CHIP_ON, ClassTag } from '../components/shards/MemberBits';
 import {
   Check, Loader2, AlertCircle, RefreshCw, Plus, X, ChevronDown, ChevronUp, GripVertical, ListOrdered,
 } from 'lucide-react';
@@ -28,10 +30,6 @@ import EmptyState from '../components/ui/EmptyState';
 // shard a weapon takes and its cost come from ../shardRules.js.
 
 const BUILDS = ['PvP', 'PvE'];
-// How PvP and PvE look on this page: the same red and green the old weapon
-// picker used.
-const BUILD_PILL = { PvP: 'text-oxblood border-oxblood/40', PvE: 'text-emerald-400 border-emerald-500/40' };
-const BUILD_CHIP_ON = { PvP: 'bg-oxblood text-bone', PvE: 'bg-emerald-500 text-ink' };
 // Officer-set and officer-only: the server sends everyone else '' (normal)
 // and keeps stored priorities on their saves.
 const PRIORITIES = [{ key: 'high', label: 'High' }, { key: '', label: 'Normal' }, { key: 'low', label: 'Low' }];
@@ -70,12 +68,6 @@ function BuildPill({ build }) {
       {build.toUpperCase()}
     </span>
   );
-}
-
-// The class a member will play the item in; nothing when they haven't said.
-function ClassTag({ cls }) {
-  if (!cls) return null;
-  return <span className="text-[11px] text-bone/80 rounded px-1.5 py-px bg-hall whitespace-nowrap">{cls}</span>;
 }
 
 // Rendered only for officers; nobody else is shown priority at all.
@@ -276,6 +268,8 @@ export default function Shards() {
         items={[
           { key: 'member', label: 'By Member' },
           { key: 'weapon', label: 'By Weapon' },
+          // Loot officers only, like every other priority on this page.
+          ...(canPrioritize ? [{ key: 'priority', label: 'Priority' }] : []),
         ]}
       />
 
@@ -319,6 +313,8 @@ export default function Shards() {
 
       {loading ? (
         <EmptyState>Reading the vault…</EmptyState>
+      ) : view === 'priority' && canPrioritize ? (
+        <PriorityBoard members={members} onRefreshMembers={load} />
       ) : view === 'weapon' ? (
         <ByWeapon
           members={members} canPrioritize={canPrioritize} onPriority={setPriority}

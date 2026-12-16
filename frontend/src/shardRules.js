@@ -17,6 +17,7 @@ export const WEAPONS_BY_SOURCE = new Map(SOURCES.map((s) => [s.key, [...(s.weapo
 export const SHARD_LABEL = new Map(SHARDS.types.map((t) => [t.key, t.label]));
 // Shard totals are listed in shards.json order, so every chip row lines up.
 export const SHARD_ORDER = new Map(SHARDS.types.map((t, i) => [t.key, i]));
+export const SHARD_TYPES = SHARDS.types;
 export const COSTS = SHARD_WEAPONS.costs;
 
 // The classes a member can say they'll play an item in. The server accepts
